@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { query } from "./lib/db.js";
 import { meRouter } from "./routes/me.js";
 import { pricingRouter } from "./routes/pricing.js";
 import { reportsRouter } from "./routes/reports.js";
@@ -17,8 +18,17 @@ export function createApp() {
   );
   app.use(express.json({ limit: "5mb" }));
 
-  app.get("/health", (_req, res) => {
-    res.json({ status: "ok", service: "io-manager-api", version: "2.0.0" });
+  app.get("/health", async (_req, res) => {
+    try {
+      await query("select 1");
+      res.json({ status: "ok", db: "connected", service: "io-manager-api", version: "2.0.0" });
+    } catch (err) {
+      res.status(503).json({
+        status: "error",
+        db: "disconnected",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   app.use(meRouter);

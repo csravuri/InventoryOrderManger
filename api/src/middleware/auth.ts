@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { query } from "../lib/db.js";
 import { getSupabaseAdmin } from "../lib/supabase.js";
 
 export interface AuthenticatedUser {
@@ -59,27 +60,27 @@ export async function requireShopMember(
     return;
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("shop_members")
-    .select("role, is_active")
-    .eq("shop_id", shopId)
-    .eq("user_id", user.id)
-    .eq("is_active", true)
-    .maybeSingle();
-
-  if (error) {
-    res.status(500).json({ error: "Failed to verify shop membership" });
-    return;
+  try {
+    const result = await query<{ role: "owner" | "worker" }>(
+      `select role
+       from public.shop_members
+       where shop_id = $1
+         and user_id = $2
+         and is_active = true
+       limit 1`,
+      [shopId, user.id],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      res.status(403).json({ error: "You do not have access to this shop" });
+      return;
+    }
+    req.shopId = shopId;
+    req.shopRole = row.role;
+    next();
+  } catch (err) {
+    next(err);
   }
-  if (!data) {
-    res.status(403).json({ error: "You do not have access to this shop" });
-    return;
-  }
-
-  req.shopId = shopId;
-  req.shopRole = data.role as "owner" | "worker";
-  next();
 }
 
 export function requireShopOwner(req: Request, res: Response, next: NextFunction): void {
