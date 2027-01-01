@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { query } from "../lib/db.js";
+import { getPrisma } from "../lib/prisma.js";
 import { getSupabaseAdmin } from "../lib/supabase.js";
 
 export interface AuthenticatedUser {
@@ -61,22 +61,16 @@ export async function requireShopMember(
   }
 
   try {
-    const result = await query<{ role: "owner" | "worker" }>(
-      `select role
-       from public.shop_members
-       where shop_id = $1
-         and user_id = $2
-         and is_active = true
-       limit 1`,
-      [shopId, user.id],
-    );
-    const row = result.rows[0];
-    if (!row) {
+    const member = await getPrisma().shopMember.findFirst({
+      where: { shopId, userId: user.id, isActive: true },
+      select: { role: true },
+    });
+    if (!member) {
       res.status(403).json({ error: "You do not have access to this shop" });
       return;
     }
     req.shopId = shopId;
-    req.shopRole = row.role;
+    req.shopRole = member.role as "owner" | "worker";
     next();
   } catch (err) {
     next(err);

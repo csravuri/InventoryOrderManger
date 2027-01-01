@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../lib/db.js";
+import { getPrisma, toSnakeRow, toSnakeRows } from "../lib/prisma.js";
 import { getSupabaseAdmin } from "../lib/supabase.js";
 import { requireAuth, requireShopMember, requireShopOwner } from "../middleware/auth.js";
 
@@ -8,25 +8,38 @@ export const meRouter = Router();
 
 meRouter.use(requireAuth);
 
+const DEFAULT_UOMS = [
+  { code: "PCS", name: "Piece" },
+  { code: "DOZ", name: "Dozen" },
+  { code: "PKT", name: "Packet" },
+  { code: "BOX", name: "Box" },
+  { code: "SET", name: "Set" },
+  { code: "KG", name: "Kilogram" },
+  { code: "GM", name: "Gram" },
+  { code: "MTR", name: "Meter" },
+  { code: "ROLL", name: "Roll" },
+];
+
 meRouter.get("/v1/me", async (req, res, next) => {
   try {
     const user = req.user!;
-    const result = await query(
-      `select s.id, s.org_id, s.name, s.code, s.currency_code, s.phone, s.address, s.is_active,
-              sm.role, sm.display_name as "displayName"
-       from public.shop_members sm
-       join public.shops s on s.id = sm.shop_id
-       where sm.user_id = $1
-         and sm.is_active = true
-         and s.is_active = true
-       order by s.name asc`,
-      [user.id],
-    );
-
-    res.json({
-      user,
-      shops: result.rows,
+    const memberships = await getPrisma().shopMember.findMany({
+      where: {
+        userId: user.id,
+        isActive: true,
+        shop: { isActive: true },
+      },
+      include: { shop: true },
+      orderBy: { shop: { name: "asc" } },
     });
+
+    const shops = memberships.map((m) => ({
+      ...toSnakeRow(m.shop as unknown as Record<string, unknown>),
+      role: m.role,
+      displayName: m.displayName,
+    }));
+
+    res.json({ user, shops });
   } catch (err) {
     next(err);
   }
@@ -50,71 +63,86 @@ meRouter.post("/v1/shops", async (req, res) => {
 
   const user = req.user!;
   try {
-    const shop = await withTransaction(async (client) => {
-      const existingOrg = await client.query<{ id: string }>(
-        `select id from public.organizations where owner_user_id = $1 limit 1`,
-        [user.id],
-      );
+    const prisma = getPrisma();
+    const shop = await prisma.$transaction(async (tx) => {
+      const existingOrg = await tx.organization.findFirst({
+        where: { ownerUserId: user.id },
+        select: { id: true },
+      });
 
-      let orgId = existingOrg.rows[0]?.id;
-      if (!orgId) {
-        const createdOrg = await client.query<{ id: string }>(
-          `insert into public.organizations (name, owner_user_id)
-           values ($1, $2)
-           returning id`,
-          [parsed.data.orgName ?? `${parsed.data.name} Org`, user.id],
-        );
-        orgId = createdOrg.rows[0].id;
-      }
+      const orgId =
+        existingOrg?.id ??
+        (
+          await tx.organization.create({
+            data: {
+              name: parsed.data.orgName ?? `${parsed.data.name} Org`,
+              ownerUserId: user.id,
+            },
+            select: { id: true },
+          })
+        ).id;
 
-      const createdShop = await client.query(
-        `insert into public.shops (org_id, name, code, phone, address)
-         values ($1, $2, $3, $4, $5)
-         returning *`,
-        [
+      const createdShop = await tx.shop.create({
+        data: {
           orgId,
-          parsed.data.name,
-          parsed.data.code,
-          parsed.data.phone ?? null,
-          parsed.data.address ?? null,
-        ],
-      );
-      const shopRow = createdShop.rows[0];
+          name: parsed.data.name,
+          code: parsed.data.code,
+          phone: parsed.data.phone ?? null,
+          address: parsed.data.address ?? null,
+        },
+      });
 
-      await client.query(
-        `insert into public.shop_members (shop_id, user_id, role, display_name, email)
-         values ($1, $2, 'owner', $3, $4)`,
-        [
-          shopRow.id,
-          user.id,
-          parsed.data.displayName ?? user.email ?? "Owner",
-          user.email ?? null,
-        ],
-      );
+      await tx.shopMember.create({
+        data: {
+          shopId: createdShop.id,
+          userId: user.id,
+          role: "owner",
+          displayName: parsed.data.displayName ?? user.email ?? "Owner",
+          email: user.email ?? null,
+        },
+      });
 
-      await client.query(`select public.seed_default_uoms($1)`, [shopRow.id]);
+      await tx.uom.createMany({
+        data: DEFAULT_UOMS.map((u) => ({
+          id: crypto.randomUUID(),
+          shopId: createdShop.id,
+          code: u.code,
+          name: u.name,
+          isActive: true,
+        })),
+        skipDuplicates: true,
+      });
 
-      return { ...shopRow, role: "owner" };
+      return {
+        ...toSnakeRow(createdShop as unknown as Record<string, unknown>),
+        role: "owner",
+      };
     });
 
     res.status(201).json({ shop });
   } catch (err) {
-    const pgErr = err as { code?: string; message?: string };
-    const status = pgErr.code === "23505" ? 409 : 500;
-    res.status(status).json({ error: pgErr.message ?? "Failed to create shop" });
+    const prismaErr = err as { code?: string; message?: string };
+    const status = prismaErr.code === "P2002" ? 409 : 500;
+    res.status(status).json({ error: prismaErr.message ?? "Failed to create shop" });
   }
 });
 
 meRouter.get("/v1/shops/:shopId/members", requireShopMember, async (req, res, next) => {
   try {
-    const result = await query(
-      `select id, user_id, role, display_name, email, is_active, created_at
-       from public.shop_members
-       where shop_id = $1
-       order by created_at asc`,
-      [req.shopId!],
-    );
-    res.json({ members: result.rows });
+    const members = await getPrisma().shopMember.findMany({
+      where: { shopId: req.shopId! },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        displayName: true,
+        email: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    res.json({ members: toSnakeRows(members as unknown as Array<Record<string, unknown>>) });
   } catch (err) {
     next(err);
   }
@@ -158,25 +186,34 @@ meRouter.post(
         return;
       }
 
-      const result = await query(
-        `insert into public.shop_members (shop_id, user_id, role, display_name, email, is_active)
-         values ($1, $2, $3, $4, $5, true)
-         on conflict (shop_id, user_id) do update
-           set role = excluded.role,
-               display_name = excluded.display_name,
-               email = excluded.email,
-               is_active = true
-         returning id, user_id, role, display_name, email, is_active, created_at`,
-        [
-          req.shopId!,
-          targetUser.id,
-          parsed.data.role,
-          parsed.data.displayName ?? targetEmail,
-          targetEmail,
-        ],
-      );
+      const member = await getPrisma().shopMember.upsert({
+        where: { shopId_userId: { shopId: req.shopId!, userId: targetUser.id } },
+        update: {
+          role: parsed.data.role,
+          displayName: parsed.data.displayName ?? targetEmail,
+          email: targetEmail,
+          isActive: true,
+        },
+        create: {
+          shopId: req.shopId!,
+          userId: targetUser.id,
+          role: parsed.data.role,
+          displayName: parsed.data.displayName ?? targetEmail,
+          email: targetEmail,
+          isActive: true,
+        },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          displayName: true,
+          email: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
 
-      res.status(201).json({ member: result.rows[0] });
+      res.status(201).json({ member: toSnakeRow(member as unknown as Record<string, unknown>) });
     } catch (err) {
       next(err);
     }

@@ -1,7 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { Router } from "express";
-import type { PoolClient } from "pg";
 import { z } from "zod";
-import { query, withTransaction } from "../lib/db.js";
+import { getPrisma, toSnakeRows } from "../lib/prisma.js";
 import { requireAuth, requireShopMember } from "../middleware/auth.js";
 
 export const syncRouter = Router();
@@ -42,6 +42,7 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
   const shopId = req.shopId!;
   const actorUserId = req.user!.id;
   const { deviceId, events } = parsed.data;
+  const prisma = getPrisma();
 
   const results: Array<{
     eventId: string;
@@ -52,20 +53,20 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
 
   for (const event of events) {
     try {
-      const outcome = await withTransaction(async (client) => {
-        const existing = await client.query<{ shop_id: string; result: unknown }>(
-          `select shop_id, result from public.sync_events where event_id = $1`,
-          [event.eventId],
-        );
+      const outcome = await prisma.$transaction(async (tx) => {
+        const existing = await tx.syncEvent.findUnique({
+          where: { eventId: event.eventId },
+          select: { shopId: true, result: true },
+        });
 
-        if (existing.rows.length > 0) {
-          if (existing.rows[0].shop_id !== shopId) {
+        if (existing) {
+          if (existing.shopId !== shopId) {
             throw new Error("Event ID already used in a different shop");
           }
-          return { status: "duplicate" as const, data: existing.rows[0].result };
+          return { status: "duplicate" as const, data: existing.result };
         }
 
-        const data = await applyEvent(client, {
+        const data = await applyEvent(tx, {
           shopId,
           deviceId,
           actorUserId,
@@ -73,19 +74,17 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
           payload: event.payload,
         });
 
-        await client.query(
-          `insert into public.sync_events (event_id, shop_id, device_id, event_type, actor_user_id, payload, result)
-           values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)`,
-          [
-            event.eventId,
+        await tx.syncEvent.create({
+          data: {
+            eventId: event.eventId,
             shopId,
             deviceId,
-            event.eventType,
+            eventType: event.eventType,
             actorUserId,
-            JSON.stringify(event.payload),
-            JSON.stringify(data ?? {}),
-          ],
-        );
+            payload: event.payload as Prisma.InputJsonValue,
+            result: (data ?? {}) as Prisma.InputJsonValue,
+          },
+        });
 
         return { status: "applied" as const, data };
       });
@@ -109,9 +108,10 @@ syncRouter.get("/v1/shops/:shopId/sync/pull", requireShopMember, async (req, res
     const sinceRaw = typeof req.query.since === "string" ? req.query.since : undefined;
     const since =
       sinceRaw && !Number.isNaN(Date.parse(sinceRaw))
-        ? new Date(sinceRaw).toISOString()
-        : "1970-01-01T00:00:00.000Z";
+        ? new Date(sinceRaw)
+        : new Date("1970-01-01T00:00:00.000Z");
     const serverTime = new Date().toISOString();
+    const prisma = getPrisma();
 
     const [
       uoms,
@@ -129,76 +129,42 @@ syncRouter.get("/v1/shops/:shopId/sync/pull", requireShopMember, async (req, res
       customerLedger,
       stockAudits,
     ] = await Promise.all([
-      query(`select * from public.uoms where shop_id = $1 and updated_at >= $2`, [shopId, since]),
-      query(`select * from public.items where shop_id = $1 and updated_at >= $2`, [shopId, since]),
-      query(
-        `select * from public.item_uom_conversions where shop_id = $1 and updated_at >= $2`,
-        [shopId, since],
-      ),
-      query(
-        `select * from public.item_price_packs where shop_id = $1 and updated_at >= $2`,
-        [shopId, since],
-      ),
-      query(`select * from public.customers where shop_id = $1 and updated_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(`select * from public.sku_stock where shop_id = $1 and updated_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(
-        `select * from public.stock_movements where shop_id = $1 and server_received_at >= $2`,
-        [shopId, since],
-      ),
-      query(`select * from public.purchases where shop_id = $1 and server_received_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(`select * from public.purchase_lines where shop_id = $1 and created_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(`select * from public.sales where shop_id = $1 and server_received_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(`select * from public.sale_lines where shop_id = $1 and created_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(`select * from public.payments where shop_id = $1 and server_received_at >= $2`, [
-        shopId,
-        since,
-      ]),
-      query(
-        `select * from public.customer_ledger where shop_id = $1 and server_received_at >= $2`,
-        [shopId, since],
-      ),
-      query(`select * from public.stock_audits where shop_id = $1 and server_received_at >= $2`, [
-        shopId,
-        since,
-      ]),
+      prisma.uom.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.item.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.itemUomConversion.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.itemPricePack.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.customer.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.skuStock.findMany({ where: { shopId, updatedAt: { gte: since } } }),
+      prisma.stockMovement.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
+      prisma.purchase.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
+      prisma.purchaseLine.findMany({ where: { shopId, createdAt: { gte: since } } }),
+      prisma.sale.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
+      prisma.saleLine.findMany({ where: { shopId, createdAt: { gte: since } } }),
+      prisma.payment.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
+      prisma.customerLedger.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
+      prisma.stockAudit.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
     ]);
+
+    const wrap = (rows: unknown[]) => toSnakeRows(rows as Array<Record<string, unknown>>);
 
     res.json({
       serverTime,
-      since,
+      since: since.toISOString(),
       data: {
-        uoms: uoms.rows,
-        items: items.rows,
-        item_uom_conversions: conversions.rows,
-        item_price_packs: pricePacks.rows,
-        customers: customers.rows,
-        sku_stock: skuStock.rows,
-        stock_movements: stockMovements.rows,
-        purchases: purchases.rows,
-        purchase_lines: purchaseLines.rows,
-        sales: sales.rows,
-        sale_lines: saleLines.rows,
-        payments: payments.rows,
-        customer_ledger: customerLedger.rows,
-        stock_audits: stockAudits.rows,
+        uoms: wrap(uoms),
+        items: wrap(items),
+        item_uom_conversions: wrap(conversions),
+        item_price_packs: wrap(pricePacks),
+        customers: wrap(customers),
+        sku_stock: wrap(skuStock),
+        stock_movements: wrap(stockMovements),
+        purchases: wrap(purchases),
+        purchase_lines: wrap(purchaseLines),
+        sales: wrap(sales),
+        sale_lines: wrap(saleLines),
+        payments: wrap(payments),
+        customer_ledger: wrap(customerLedger),
+        stock_audits: wrap(stockAudits),
       },
     });
   } catch (err) {
@@ -348,217 +314,273 @@ const txReverseSchema = z.object({
   reversalTime: z.string().datetime(),
 });
 
-async function applyEvent(client: PoolClient, ctx: ApplyEventContext): Promise<unknown> {
+async function reconcileSkuStock(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  itemId: string,
+): Promise<void> {
+  const agg = await tx.stockMovement.aggregate({
+    where: { shopId, itemId },
+    _sum: { qtyDeltaBase: true },
+  });
+  const total = agg._sum.qtyDeltaBase ?? 0n;
+  const now = new Date();
+  await tx.skuStock.upsert({
+    where: { shopId_itemId: { shopId, itemId } },
+    create: { shopId, itemId, qtyBase: total, version: 1n, updatedAt: now },
+    update: { qtyBase: total, version: { increment: 1n }, updatedAt: now },
+  });
+}
+
+function assertShopMatch(existingShopId: string | undefined, shopId: string, entity: string): void {
+  if (existingShopId && existingShopId !== shopId) {
+    throw new Error(`${entity} ID belongs to a different shop`);
+  }
+}
+
+async function applyEvent(
+  tx: Prisma.TransactionClient,
+  ctx: ApplyEventContext,
+): Promise<unknown> {
   const { shopId, deviceId, actorUserId, eventType, payload } = ctx;
-  const now = new Date().toISOString();
+  const now = new Date();
 
   switch (eventType) {
     case "UOM_UPSERT": {
       const d = uomSchema.parse(payload);
-      await client.query(
-        `insert into public.uoms (id, shop_id, code, name, is_active, updated_at)
-         values ($1, $2, $3, $4, $5, $6)
-         on conflict (id) do update
-           set code = excluded.code,
-               name = excluded.name,
-               is_active = excluded.is_active,
-               updated_at = excluded.updated_at
-         where public.uoms.shop_id = excluded.shop_id`,
-        [d.id, shopId, d.code, d.name, d.isActive, now],
-      );
+      const existing = await tx.uom.findUnique({ where: { id: d.id }, select: { shopId: true } });
+      assertShopMatch(existing?.shopId, shopId, "UOM");
+      await tx.uom.upsert({
+        where: { id: d.id },
+        create: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+        update: { code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+      });
       return { id: d.id };
     }
 
     case "ITEM_UPSERT": {
       const d = itemSchema.parse(payload);
-      await client.query(
-        `insert into public.items (id, shop_id, sku_code, name, description, base_uom_id, image_path, is_active, created_by, updated_by, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
-         on conflict (id) do update
-           set sku_code = excluded.sku_code,
-               name = excluded.name,
-               description = excluded.description,
-               base_uom_id = excluded.base_uom_id,
-               image_path = excluded.image_path,
-               is_active = excluded.is_active,
-               updated_by = excluded.updated_by,
-               updated_at = excluded.updated_at
-         where public.items.shop_id = excluded.shop_id`,
-        [
-          d.id,
+      const existing = await tx.item.findUnique({ where: { id: d.id }, select: { shopId: true } });
+      assertShopMatch(existing?.shopId, shopId, "Item");
+      await tx.item.upsert({
+        where: { id: d.id },
+        create: {
+          id: d.id,
           shopId,
-          d.skuCode,
-          d.name,
-          d.description ?? null,
-          d.baseUomId,
-          d.imagePath ?? null,
-          d.isActive,
-          actorUserId,
-          now,
-        ],
-      );
+          skuCode: d.skuCode,
+          name: d.name,
+          description: d.description ?? null,
+          baseUomId: d.baseUomId,
+          imagePath: d.imagePath ?? null,
+          isActive: d.isActive,
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+          updatedAt: now,
+        },
+        update: {
+          skuCode: d.skuCode,
+          name: d.name,
+          description: d.description ?? null,
+          baseUomId: d.baseUomId,
+          imagePath: d.imagePath ?? null,
+          isActive: d.isActive,
+          updatedBy: actorUserId,
+          updatedAt: now,
+        },
+      });
       return { id: d.id };
     }
 
     case "ITEM_CONVERSION_UPSERT": {
       const d = conversionSchema.parse(payload);
-      await client.query(
-        `insert into public.item_uom_conversions (id, shop_id, item_id, uom_id, factor_to_base, is_active, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7)
-         on conflict (id) do update
-           set uom_id = excluded.uom_id,
-               factor_to_base = excluded.factor_to_base,
-               is_active = excluded.is_active,
-               updated_at = excluded.updated_at
-         where public.item_uom_conversions.shop_id = excluded.shop_id`,
-        [d.id, shopId, d.itemId, d.uomId, d.factorToBase, d.isActive, now],
-      );
+      const existing = await tx.itemUomConversion.findUnique({
+        where: { id: d.id },
+        select: { shopId: true },
+      });
+      assertShopMatch(existing?.shopId, shopId, "Item conversion");
+      await tx.itemUomConversion.upsert({
+        where: { id: d.id },
+        create: {
+          id: d.id,
+          shopId,
+          itemId: d.itemId,
+          uomId: d.uomId,
+          factorToBase: BigInt(d.factorToBase),
+          isActive: d.isActive,
+          updatedAt: now,
+        },
+        update: {
+          uomId: d.uomId,
+          factorToBase: BigInt(d.factorToBase),
+          isActive: d.isActive,
+          updatedAt: now,
+        },
+      });
       return { id: d.id };
     }
 
     case "PRICE_PACK_UPSERT": {
       const d = pricePackSchema.parse(payload);
-      await client.query(
-        `insert into public.item_price_packs (id, shop_id, item_id, uom_id, pack_qty, base_qty, price_paise, status, created_by, approved_by, approved_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-         on conflict (id) do update
-           set uom_id = excluded.uom_id,
-               pack_qty = excluded.pack_qty,
-               base_qty = excluded.base_qty,
-               price_paise = excluded.price_paise,
-               status = excluded.status,
-               approved_by = excluded.approved_by,
-               approved_at = excluded.approved_at,
-               updated_at = excluded.updated_at
-         where public.item_price_packs.shop_id = excluded.shop_id`,
-        [
-          d.id,
+      const existing = await tx.itemPricePack.findUnique({
+        where: { id: d.id },
+        select: { shopId: true },
+      });
+      assertShopMatch(existing?.shopId, shopId, "Price pack");
+      const approved = d.status === "active";
+      await tx.itemPricePack.upsert({
+        where: { id: d.id },
+        create: {
+          id: d.id,
           shopId,
-          d.itemId,
-          d.uomId,
-          d.packQty,
-          d.baseQty,
-          d.pricePaise,
-          d.status,
-          actorUserId,
-          d.status === "active" ? actorUserId : null,
-          d.status === "active" ? now : null,
-          now,
-        ],
-      );
+          itemId: d.itemId,
+          uomId: d.uomId,
+          packQty: BigInt(d.packQty),
+          baseQty: BigInt(d.baseQty),
+          pricePaise: BigInt(d.pricePaise),
+          status: d.status,
+          createdBy: actorUserId,
+          approvedBy: approved ? actorUserId : null,
+          approvedAt: approved ? now : null,
+          updatedAt: now,
+        },
+        update: {
+          uomId: d.uomId,
+          packQty: BigInt(d.packQty),
+          baseQty: BigInt(d.baseQty),
+          pricePaise: BigInt(d.pricePaise),
+          status: d.status,
+          approvedBy: approved ? actorUserId : null,
+          approvedAt: approved ? now : null,
+          updatedAt: now,
+        },
+      });
       return { id: d.id };
     }
 
     case "CUSTOMER_UPSERT": {
       const d = customerSchema.parse(payload);
-      await client.query(
-        `insert into public.customers (id, shop_id, name, phone, address, notes, is_active, created_by, updated_by, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
-         on conflict (id) do update
-           set name = excluded.name,
-               phone = excluded.phone,
-               address = excluded.address,
-               notes = excluded.notes,
-               is_active = excluded.is_active,
-               updated_by = excluded.updated_by,
-               updated_at = excluded.updated_at
-         where public.customers.shop_id = excluded.shop_id`,
-        [
-          d.id,
+      const existing = await tx.customer.findUnique({
+        where: { id: d.id },
+        select: { shopId: true },
+      });
+      assertShopMatch(existing?.shopId, shopId, "Customer");
+      await tx.customer.upsert({
+        where: { id: d.id },
+        create: {
+          id: d.id,
           shopId,
-          d.name,
-          d.phone ?? null,
-          d.address ?? null,
-          d.notes ?? null,
-          d.isActive,
-          actorUserId,
-          now,
-        ],
-      );
+          name: d.name,
+          phone: d.phone ?? null,
+          address: d.address ?? null,
+          notes: d.notes ?? null,
+          isActive: d.isActive,
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+          updatedAt: now,
+        },
+        update: {
+          name: d.name,
+          phone: d.phone ?? null,
+          address: d.address ?? null,
+          notes: d.notes ?? null,
+          isActive: d.isActive,
+          updatedBy: actorUserId,
+          updatedAt: now,
+        },
+      });
       return { id: d.id };
     }
 
     case "PURCHASE_POST": {
       const d = purchasePostSchema.parse(payload);
+      const purchaseTime = new Date(d.purchaseTime);
       const totalCostPaise = d.lines.reduce((sum, l) => sum + l.lineCostPaise, 0);
 
-      await client.query(
-        `insert into public.purchases (id, shop_id, purchase_no, supplier_name, supplier_ref, notes, total_cost_paise, status, device_id, created_by, purchase_time)
-         values ($1, $2, $3, $4, $5, $6, $7, 'posted', $8, $9, $10)
-         on conflict (id) do nothing`,
-        [
-          d.id,
-          shopId,
-          d.purchaseNo,
-          d.supplierName ?? null,
-          d.supplierRef ?? null,
-          d.notes ?? null,
-          totalCostPaise,
-          deviceId,
-          actorUserId,
-          d.purchaseTime,
+      await tx.purchase.createMany({
+        data: [
+          {
+            id: d.id,
+            shopId,
+            purchaseNo: d.purchaseNo,
+            supplierName: d.supplierName ?? null,
+            supplierRef: d.supplierRef ?? null,
+            notes: d.notes ?? null,
+            totalCostPaise: BigInt(totalCostPaise),
+            status: "posted",
+            deviceId,
+            createdBy: actorUserId,
+            purchaseTime,
+          },
         ],
-      );
+        skipDuplicates: true,
+      });
 
       const affectedItems = new Set<string>();
       for (const line of d.lines) {
         if (line.baseQty !== line.enteredQty * line.conversionFactorSnapshot) {
           throw new Error(`Invalid baseQty for purchase line ${line.itemNameSnapshot}`);
         }
-        await client.query(
-          `insert into public.purchase_lines (id, shop_id, purchase_id, item_id, item_name_snapshot, uom_id, uom_code_snapshot, entered_qty, conversion_factor_snapshot, base_qty, unit_cost_paise, line_cost_paise)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-           on conflict (id) do nothing`,
-          [
-            line.id,
-            shopId,
-            d.id,
-            line.itemId,
-            line.itemNameSnapshot,
-            line.uomId,
-            line.uomCodeSnapshot,
-            line.enteredQty,
-            line.conversionFactorSnapshot,
-            line.baseQty,
-            line.unitCostPaise,
-            line.lineCostPaise,
+        await tx.purchaseLine.createMany({
+          data: [
+            {
+              id: line.id,
+              shopId,
+              purchaseId: d.id,
+              itemId: line.itemId,
+              itemNameSnapshot: line.itemNameSnapshot,
+              uomId: line.uomId,
+              uomCodeSnapshot: line.uomCodeSnapshot,
+              enteredQty: BigInt(line.enteredQty),
+              conversionFactorSnapshot: BigInt(line.conversionFactorSnapshot),
+              baseQty: BigInt(line.baseQty),
+              unitCostPaise: BigInt(line.unitCostPaise),
+              lineCostPaise: BigInt(line.lineCostPaise),
+            },
           ],
-        );
+          skipDuplicates: true,
+        });
 
-        await client.query(
-          `insert into public.stock_movements (id, shop_id, item_id, qty_delta_base, movement_type, ref_type, ref_id, note, device_id, created_by, event_time)
-           values ($1, $2, $3, $4, 'PURCHASE_IN', 'purchase', $5, $6, $7, $8, $9)
-           on conflict (id) do nothing`,
-          [
-            line.movementId,
-            shopId,
-            line.itemId,
-            line.baseQty,
-            d.id,
-            d.purchaseNo,
-            deviceId,
-            actorUserId,
-            d.purchaseTime,
+        await tx.stockMovement.createMany({
+          data: [
+            {
+              id: line.movementId,
+              shopId,
+              itemId: line.itemId,
+              qtyDeltaBase: BigInt(line.baseQty),
+              movementType: "PURCHASE_IN",
+              refType: "purchase",
+              refId: d.id,
+              note: d.purchaseNo,
+              deviceId,
+              createdBy: actorUserId,
+              eventTime: purchaseTime,
+            },
           ],
-        );
+          skipDuplicates: true,
+        });
 
         const unitCostPerBase = Math.round(line.lineCostPaise / line.baseQty);
-        await client.query(
-          `update public.items
-           set latest_purchase_cost_paise = $1,
-               latest_purchase_at = $2,
-               updated_at = $3
-           where id = $4
-             and shop_id = $5
-             and (latest_purchase_at is null or latest_purchase_at <= $2::timestamptz)`,
-          [unitCostPerBase, d.purchaseTime, now, line.itemId, shopId],
-        );
+        await tx.item.updateMany({
+          where: {
+            id: line.itemId,
+            shopId,
+            OR: [
+              { latestPurchaseAt: null },
+              { latestPurchaseAt: { lte: purchaseTime } },
+            ],
+          },
+          data: {
+            latestPurchaseCostPaise: BigInt(unitCostPerBase),
+            latestPurchaseAt: purchaseTime,
+            updatedAt: now,
+          },
+        });
 
         affectedItems.add(line.itemId);
       }
 
       for (const itemId of affectedItems) {
-        await client.query(`select public.reconcile_sku_stock($1, $2)`, [shopId, itemId]);
+        await reconcileSkuStock(tx, shopId, itemId);
       }
       return { id: d.id, totalCostPaise };
     }
@@ -571,156 +593,162 @@ async function applyEvent(client: PoolClient, ctx: ApplyEventContext): Promise<u
       if (!d.customerId && d.collectedPaise !== d.finalTotalPaise) {
         throw new Error("Walk-in sales require collectedPaise to equal finalTotalPaise");
       }
+      const saleTime = new Date(d.saleTime);
 
-      await client.query(
-        `insert into public.sales (id, shop_id, order_no, customer_id, customer_name_snapshot, subtotal_paise, discount_paise, final_total_paise, collected_paise, notes, status, device_id, created_by, sale_time)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'completed', $11, $12, $13)
-         on conflict (id) do nothing`,
-        [
-          d.id,
-          shopId,
-          d.orderNo,
-          d.customerId ?? null,
-          d.customerNameSnapshot ?? null,
-          d.subtotalPaise,
-          d.discountPaise,
-          d.finalTotalPaise,
-          d.collectedPaise,
-          d.notes ?? null,
-          deviceId,
-          actorUserId,
-          d.saleTime,
+      await tx.sale.createMany({
+        data: [
+          {
+            id: d.id,
+            shopId,
+            orderNo: d.orderNo,
+            customerId: d.customerId ?? null,
+            customerNameSnapshot: d.customerNameSnapshot ?? null,
+            subtotalPaise: BigInt(d.subtotalPaise),
+            discountPaise: BigInt(d.discountPaise),
+            finalTotalPaise: BigInt(d.finalTotalPaise),
+            collectedPaise: BigInt(d.collectedPaise),
+            notes: d.notes ?? null,
+            status: "completed",
+            deviceId,
+            createdBy: actorUserId,
+            saleTime,
+          },
         ],
-      );
+        skipDuplicates: true,
+      });
 
       const affectedItems = new Set<string>();
       for (const line of d.lines) {
         if (line.baseQty !== line.enteredQty * line.conversionFactorSnapshot) {
           throw new Error(`Invalid baseQty for sale line ${line.itemNameSnapshot}`);
         }
-        await client.query(
-          `insert into public.sale_lines (id, shop_id, sale_id, item_id, item_name_snapshot, sku_code_snapshot, uom_id, uom_code_snapshot, entered_qty, conversion_factor_snapshot, base_qty, calculated_paise, line_discount_paise, final_line_paise, is_manual_price, pricing_breakdown_json)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)
-           on conflict (id) do nothing`,
-          [
-            line.id,
-            shopId,
-            d.id,
-            line.itemId,
-            line.itemNameSnapshot,
-            line.skuCodeSnapshot,
-            line.uomId,
-            line.uomCodeSnapshot,
-            line.enteredQty,
-            line.conversionFactorSnapshot,
-            line.baseQty,
-            line.calculatedPaise,
-            line.lineDiscountPaise,
-            line.finalLinePaise,
-            line.isManualPrice,
-            JSON.stringify(line.pricingBreakdown),
+        await tx.saleLine.createMany({
+          data: [
+            {
+              id: line.id,
+              shopId,
+              saleId: d.id,
+              itemId: line.itemId,
+              itemNameSnapshot: line.itemNameSnapshot,
+              skuCodeSnapshot: line.skuCodeSnapshot,
+              uomId: line.uomId,
+              uomCodeSnapshot: line.uomCodeSnapshot,
+              enteredQty: BigInt(line.enteredQty),
+              conversionFactorSnapshot: BigInt(line.conversionFactorSnapshot),
+              baseQty: BigInt(line.baseQty),
+              calculatedPaise: BigInt(line.calculatedPaise),
+              lineDiscountPaise: BigInt(line.lineDiscountPaise),
+              finalLinePaise: BigInt(line.finalLinePaise),
+              isManualPrice: line.isManualPrice,
+              pricingBreakdownJson: line.pricingBreakdown as Prisma.InputJsonValue,
+            },
           ],
-        );
+          skipDuplicates: true,
+        });
 
-        await client.query(
-          `insert into public.stock_movements (id, shop_id, item_id, qty_delta_base, movement_type, ref_type, ref_id, note, device_id, created_by, event_time)
-           values ($1, $2, $3, $4, 'SALE_OUT', 'sale', $5, $6, $7, $8, $9)
-           on conflict (id) do nothing`,
-          [
-            line.movementId,
-            shopId,
-            line.itemId,
-            -line.baseQty,
-            d.id,
-            d.orderNo,
-            deviceId,
-            actorUserId,
-            d.saleTime,
+        await tx.stockMovement.createMany({
+          data: [
+            {
+              id: line.movementId,
+              shopId,
+              itemId: line.itemId,
+              qtyDeltaBase: BigInt(-line.baseQty),
+              movementType: "SALE_OUT",
+              refType: "sale",
+              refId: d.id,
+              note: d.orderNo,
+              deviceId,
+              createdBy: actorUserId,
+              eventTime: saleTime,
+            },
           ],
-        );
+          skipDuplicates: true,
+        });
 
         affectedItems.add(line.itemId);
       }
 
       if (d.customerId) {
+        const ledgerEntries: Prisma.CustomerLedgerCreateManyInput[] = [];
         if (d.dueLedgerId) {
-          await client.query(
-            `insert into public.customer_ledger (id, shop_id, customer_id, entry_type, amount_paise, ref_type, ref_id, notes, device_id, created_by, event_time)
-             values ($1, $2, $3, 'SALE_DUE', $4, 'sale', $5, $6, $7, $8, $9)
-             on conflict (id) do nothing`,
-            [
-              d.dueLedgerId,
-              shopId,
-              d.customerId,
-              d.finalTotalPaise,
-              d.id,
-              d.orderNo,
-              deviceId,
-              actorUserId,
-              d.saleTime,
-            ],
-          );
+          ledgerEntries.push({
+            id: d.dueLedgerId,
+            shopId,
+            customerId: d.customerId,
+            entryType: "SALE_DUE",
+            amountPaise: BigInt(d.finalTotalPaise),
+            refType: "sale",
+            refId: d.id,
+            notes: d.orderNo,
+            deviceId,
+            createdBy: actorUserId,
+            eventTime: saleTime,
+          });
         }
         if (d.collectedPaise > 0 && d.paymentLedgerId) {
-          await client.query(
-            `insert into public.customer_ledger (id, shop_id, customer_id, entry_type, amount_paise, ref_type, ref_id, notes, device_id, created_by, event_time)
-             values ($1, $2, $3, 'PAYMENT', $4, 'sale', $5, $6, $7, $8, $9)
-             on conflict (id) do nothing`,
-            [
-              d.paymentLedgerId,
-              shopId,
-              d.customerId,
-              -d.collectedPaise,
-              d.id,
-              `Collected for ${d.orderNo}`,
-              deviceId,
-              actorUserId,
-              d.saleTime,
-            ],
-          );
+          ledgerEntries.push({
+            id: d.paymentLedgerId,
+            shopId,
+            customerId: d.customerId,
+            entryType: "PAYMENT",
+            amountPaise: BigInt(-d.collectedPaise),
+            refType: "sale",
+            refId: d.id,
+            notes: `Collected for ${d.orderNo}`,
+            deviceId,
+            createdBy: actorUserId,
+            eventTime: saleTime,
+          });
+        }
+        if (ledgerEntries.length > 0) {
+          await tx.customerLedger.createMany({ data: ledgerEntries, skipDuplicates: true });
         }
       }
 
       for (const itemId of affectedItems) {
-        await client.query(`select public.reconcile_sku_stock($1, $2)`, [shopId, itemId]);
+        await reconcileSkuStock(tx, shopId, itemId);
       }
       return { id: d.id };
     }
 
     case "PAYMENT_POST": {
       const d = paymentPostSchema.parse(payload);
-      await client.query(
-        `insert into public.payments (id, shop_id, customer_id, amount_paise, method, notes, status, device_id, created_by, payment_time)
-         values ($1, $2, $3, $4, $5, $6, 'posted', $7, $8, $9)
-         on conflict (id) do nothing`,
-        [
-          d.id,
-          shopId,
-          d.customerId,
-          d.amountPaise,
-          d.method ?? null,
-          d.notes ?? null,
-          deviceId,
-          actorUserId,
-          d.paymentTime,
+      const paymentTime = new Date(d.paymentTime);
+      await tx.payment.createMany({
+        data: [
+          {
+            id: d.id,
+            shopId,
+            customerId: d.customerId,
+            amountPaise: BigInt(d.amountPaise),
+            method: d.method ?? null,
+            notes: d.notes ?? null,
+            status: "posted",
+            deviceId,
+            createdBy: actorUserId,
+            paymentTime,
+          },
         ],
-      );
-      await client.query(
-        `insert into public.customer_ledger (id, shop_id, customer_id, entry_type, amount_paise, ref_type, ref_id, notes, device_id, created_by, event_time)
-         values ($1, $2, $3, 'PAYMENT', $4, 'payment', $5, $6, $7, $8, $9)
-         on conflict (id) do nothing`,
-        [
-          d.ledgerId,
-          shopId,
-          d.customerId,
-          -d.amountPaise,
-          d.id,
-          d.notes ?? "Customer payment",
-          deviceId,
-          actorUserId,
-          d.paymentTime,
+        skipDuplicates: true,
+      });
+      await tx.customerLedger.createMany({
+        data: [
+          {
+            id: d.ledgerId,
+            shopId,
+            customerId: d.customerId,
+            entryType: "PAYMENT",
+            amountPaise: BigInt(-d.amountPaise),
+            refType: "payment",
+            refId: d.id,
+            notes: d.notes ?? "Customer payment",
+            deviceId,
+            createdBy: actorUserId,
+            eventTime: paymentTime,
+          },
         ],
-      );
+        skipDuplicates: true,
+      });
       return { id: d.id };
     }
 
@@ -729,44 +757,46 @@ async function applyEvent(client: PoolClient, ctx: ApplyEventContext): Promise<u
       if (d.countedQtyBase - d.systemQtyBase !== d.diffQtyBase) {
         throw new Error("Stock audit diffQtyBase mismatch");
       }
+      const auditTime = new Date(d.auditTime);
 
-      await client.query(
-        `insert into public.stock_audits (id, shop_id, item_id, system_qty_base, counted_qty_base, diff_qty_base, reason, device_id, created_by, audit_time)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         on conflict (id) do nothing`,
-        [
-          d.id,
-          shopId,
-          d.itemId,
-          d.systemQtyBase,
-          d.countedQtyBase,
-          d.diffQtyBase,
-          d.reason ?? null,
-          deviceId,
-          actorUserId,
-          d.auditTime,
+      await tx.stockAudit.createMany({
+        data: [
+          {
+            id: d.id,
+            shopId,
+            itemId: d.itemId,
+            systemQtyBase: BigInt(d.systemQtyBase),
+            countedQtyBase: BigInt(d.countedQtyBase),
+            diffQtyBase: BigInt(d.diffQtyBase),
+            reason: d.reason ?? null,
+            deviceId,
+            createdBy: actorUserId,
+            auditTime,
+          },
         ],
-      );
+        skipDuplicates: true,
+      });
 
       if (d.diffQtyBase !== 0) {
-        await client.query(
-          `insert into public.stock_movements (id, shop_id, item_id, qty_delta_base, movement_type, ref_type, ref_id, note, device_id, created_by, event_time)
-           values ($1, $2, $3, $4, $5, 'stock_audit', $6, $7, $8, $9, $10)
-           on conflict (id) do nothing`,
-          [
-            d.movementId,
-            shopId,
-            d.itemId,
-            d.diffQtyBase,
-            d.diffQtyBase > 0 ? "STOCK_ADJUSTMENT_IN" : "STOCK_ADJUSTMENT_OUT",
-            d.id,
-            d.reason ?? "Stock audit adjustment",
-            deviceId,
-            actorUserId,
-            d.auditTime,
+        await tx.stockMovement.createMany({
+          data: [
+            {
+              id: d.movementId,
+              shopId,
+              itemId: d.itemId,
+              qtyDeltaBase: BigInt(d.diffQtyBase),
+              movementType: d.diffQtyBase > 0 ? "STOCK_ADJUSTMENT_IN" : "STOCK_ADJUSTMENT_OUT",
+              refType: "stock_audit",
+              refId: d.id,
+              note: d.reason ?? "Stock audit adjustment",
+              deviceId,
+              createdBy: actorUserId,
+              eventTime: auditTime,
+            },
           ],
-        );
-        await client.query(`select public.reconcile_sku_stock($1, $2)`, [shopId, d.itemId]);
+          skipDuplicates: true,
+        });
+        await reconcileSkuStock(tx, shopId, d.itemId);
       }
 
       return { id: d.id };
@@ -774,87 +804,87 @@ async function applyEvent(client: PoolClient, ctx: ApplyEventContext): Promise<u
 
     case "TX_REVERSE": {
       const d = txReverseSchema.parse(payload);
-      const table =
-        d.txType === "sale"
-          ? "sales"
-          : d.txType === "purchase"
-            ? "purchases"
-            : "payments";
+      const reversalTime = new Date(d.reversalTime);
 
-      const txRes = await client.query<{ id: string; status: string }>(
-        `select id, status from public.${table} where id = $1 and shop_id = $2 for update`,
-        [d.txId, shopId],
-      );
-      if (txRes.rows.length === 0) {
-        throw new Error(`${d.txType} not found`);
+      if (d.txType === "sale") {
+        const txRow = await tx.sale.findFirst({
+          where: { id: d.txId, shopId },
+          select: { id: true, status: true },
+        });
+        if (!txRow) throw new Error("sale not found");
+        if (txRow.status === "reversed") return { id: d.txId, alreadyReversed: true };
+        await tx.sale.update({ where: { id: d.txId }, data: { status: "reversed" } });
+      } else if (d.txType === "purchase") {
+        const txRow = await tx.purchase.findFirst({
+          where: { id: d.txId, shopId },
+          select: { id: true, status: true },
+        });
+        if (!txRow) throw new Error("purchase not found");
+        if (txRow.status === "reversed") return { id: d.txId, alreadyReversed: true };
+        await tx.purchase.update({ where: { id: d.txId }, data: { status: "reversed" } });
+      } else {
+        const txRow = await tx.payment.findFirst({
+          where: { id: d.txId, shopId },
+          select: { id: true, status: true },
+        });
+        if (!txRow) throw new Error("payment not found");
+        if (txRow.status === "reversed") return { id: d.txId, alreadyReversed: true };
+        await tx.payment.update({ where: { id: d.txId }, data: { status: "reversed" } });
       }
-      if (txRes.rows[0].status === "reversed") {
-        return { id: d.txId, alreadyReversed: true };
-      }
-
-      await client.query(
-        `update public.${table} set status = 'reversed' where id = $1 and shop_id = $2`,
-        [d.txId, shopId],
-      );
 
       const affectedItems = new Set<string>();
-      const origMovements = await client.query<{ item_id: string; qty_delta_base: number }>(
-        `select item_id, qty_delta_base
-         from public.stock_movements
-         where shop_id = $1 and ref_type = $2 and ref_id = $3`,
-        [shopId, d.txType, d.txId],
-      );
+      const origMovements = await tx.stockMovement.findMany({
+        where: { shopId, refType: d.txType, refId: d.txId },
+        select: { itemId: true, qtyDeltaBase: true },
+      });
 
-      for (const m of origMovements.rows) {
-        const reverseDelta = -m.qty_delta_base;
-        await client.query(
-          `insert into public.stock_movements (id, shop_id, item_id, qty_delta_base, movement_type, ref_type, ref_id, note, device_id, created_by, event_time)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [
-            crypto.randomUUID(),
-            shopId,
-            m.item_id,
-            reverseDelta,
-            reverseDelta >= 0 ? "REVERSAL_IN" : "REVERSAL_OUT",
-            `${d.txType}_reversal`,
-            d.txId,
-            d.reason ?? `Reversal of ${d.txType}`,
-            deviceId,
-            actorUserId,
-            d.reversalTime,
-          ],
-        );
-        affectedItems.add(m.item_id);
+      if (origMovements.length > 0) {
+        await tx.stockMovement.createMany({
+          data: origMovements.map((m) => {
+            affectedItems.add(m.itemId);
+            const reverseDelta = -m.qtyDeltaBase;
+            return {
+              id: crypto.randomUUID(),
+              shopId,
+              itemId: m.itemId,
+              qtyDeltaBase: reverseDelta,
+              movementType: reverseDelta >= 0n ? "REVERSAL_IN" : "REVERSAL_OUT",
+              refType: `${d.txType}_reversal`,
+              refId: d.txId,
+              note: d.reason ?? `Reversal of ${d.txType}`,
+              deviceId,
+              createdBy: actorUserId,
+              eventTime: reversalTime,
+            };
+          }),
+        });
       }
 
-      const origLedger = await client.query<{ customer_id: string; amount_paise: number }>(
-        `select customer_id, amount_paise
-         from public.customer_ledger
-         where shop_id = $1 and ref_type = $2 and ref_id = $3`,
-        [shopId, d.txType, d.txId],
-      );
+      const origLedger = await tx.customerLedger.findMany({
+        where: { shopId, refType: d.txType, refId: d.txId },
+        select: { customerId: true, amountPaise: true },
+      });
 
-      for (const l of origLedger.rows) {
-        await client.query(
-          `insert into public.customer_ledger (id, shop_id, customer_id, entry_type, amount_paise, ref_type, ref_id, notes, device_id, created_by, event_time)
-           values ($1, $2, $3, 'REVERSAL', $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            crypto.randomUUID(),
+      if (origLedger.length > 0) {
+        await tx.customerLedger.createMany({
+          data: origLedger.map((l) => ({
+            id: crypto.randomUUID(),
             shopId,
-            l.customer_id,
-            -l.amount_paise,
-            `${d.txType}_reversal`,
-            d.txId,
-            d.reason ?? `Reversal of ${d.txType}`,
+            customerId: l.customerId,
+            entryType: "REVERSAL",
+            amountPaise: -l.amountPaise,
+            refType: `${d.txType}_reversal`,
+            refId: d.txId,
+            notes: d.reason ?? `Reversal of ${d.txType}`,
             deviceId,
-            actorUserId,
-            d.reversalTime,
-          ],
-        );
+            createdBy: actorUserId,
+            eventTime: reversalTime,
+          })),
+        });
       }
 
       for (const itemId of affectedItems) {
-        await client.query(`select public.reconcile_sku_stock($1, $2)`, [shopId, itemId]);
+        await reconcileSkuStock(tx, shopId, itemId);
       }
       return { id: d.txId, reversed: true };
     }

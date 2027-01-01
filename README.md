@@ -13,20 +13,25 @@ Offline-first, multi-shop inventory & counter sales app for Android, backed by N
 
 ## Quick Start
 
-### 1. Supabase
-1. Open your Supabase project -> **SQL Editor**.
-2. Run [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
-3. Run [`supabase/storage_setup.sql`](supabase/storage_setup.sql).
-
-### 2. Node.js API (Local or Render)
+### 1. Database (Managed by Prisma)
+Create `api/.env` from `api/.env.example` and set `DATABASE_URL` (local PostgreSQL 17 or Supabase Transaction Pooler):
 ```bash
 cd api
-cp .env.example .env   # Fill SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY
+cp .env.example .env
 npm install
+npx prisma db push      # or `npx prisma migrate dev --name init`
+```
+Optional Supabase extras in Supabase **SQL Editor** (RLS policies, no-delete triggers, and `item-images` Storage bucket):
+- [`supabase/storage_setup.sql`](supabase/storage_setup.sql)
+- [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) (optional RLS/trigger reference — Prisma manages the tables/columns)
+
+### 2. Node.js API (Local or Oracle VPS)
+```bash
+cd api
 npm test
 npm run dev
 ```
-For Render: deploy using [`render.yaml`](render.yaml) (free plan) and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables.
+Check `http://localhost:3000/health` (`{"status":"ok","db":"connected","orm":"prisma",...}`).
 
 ### 3. Flutter Android App
 Run immediately in **Offline Demo Mode** (2 pre-loaded independent shops) without any backend keys:

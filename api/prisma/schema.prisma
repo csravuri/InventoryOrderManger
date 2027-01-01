@@ -1,0 +1,412 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Money values are stored as BIGINT integer paise (1 INR = 100 paise).
+// Quantities are stored as BIGINT integer base units.
+// Customer ledger sign convention:
+//   +amountPaise => customer owes more (SALE_DUE)
+//   -amountPaise => customer paid / credit (PAYMENT)
+// User ID columns reference Supabase Auth user UUIDs without cross-schema FKs
+// so Prisma migrations work identically on local PostgreSQL and Supabase.
+
+model Organization {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  ownerUserId String   @map("owner_user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shops Shop[]
+
+  @@map("organizations")
+}
+
+model Shop {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId        String   @map("org_id") @db.Uuid
+  name         String
+  code         String
+  currencyCode String   @default("INR") @map("currency_code")
+  phone        String?
+  address      String?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization        @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  members            ShopMember[]
+  uoms               Uom[]
+  items              Item[]
+  itemUomConversions ItemUomConversion[]
+  itemPricePacks     ItemPricePack[]
+  customers          Customer[]
+  skuStocks          SkuStock[]
+  stockMovements     StockMovement[]
+  purchases          Purchase[]
+  purchaseLines      PurchaseLine[]
+  sales              Sale[]
+  saleLines          SaleLine[]
+  payments           Payment[]
+  customerLedger     CustomerLedger[]
+  stockAudits        StockAudit[]
+  syncEvents         SyncEvent[]
+
+  @@unique([orgId, code])
+  @@map("shops")
+}
+
+model ShopMember {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shopId      String   @map("shop_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  role        String
+  displayName String?  @map("display_name")
+  email       String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@unique([shopId, userId])
+  @@index([userId], map: "idx_shop_members_user")
+  @@index([shopId], map: "idx_shop_members_shop")
+  @@map("shop_members")
+}
+
+model Uom {
+  id        String   @id @db.Uuid
+  shopId    String   @map("shop_id") @db.Uuid
+  code      String
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop               Shop                @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  baseItems          Item[]              @relation("ItemBaseUom")
+  itemUomConversions ItemUomConversion[]
+  itemPricePacks     ItemPricePack[]
+  purchaseLines      PurchaseLine[]
+  saleLines          SaleLine[]
+
+  @@unique([shopId, code])
+  @@index([shopId, updatedAt], map: "idx_uoms_shop_updated")
+  @@map("uoms")
+}
+
+model Item {
+  id                      String    @id @db.Uuid
+  shopId                  String    @map("shop_id") @db.Uuid
+  skuCode                 String    @map("sku_code")
+  name                    String
+  description             String?
+  baseUomId               String    @map("base_uom_id") @db.Uuid
+  imagePath               String?   @map("image_path")
+  latestPurchaseCostPaise BigInt?   @map("latest_purchase_cost_paise")
+  latestPurchaseAt        DateTime? @map("latest_purchase_at") @db.Timestamptz(6)
+  isActive                Boolean   @default(true) @map("is_active")
+  version                 Int       @default(1)
+  createdBy               String?   @map("created_by") @db.Uuid
+  updatedBy               String?   @map("updated_by") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop           Shop                @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  baseUom        Uom                 @relation("ItemBaseUom", fields: [baseUomId], references: [id], onDelete: Restrict)
+  conversions    ItemUomConversion[]
+  pricePacks     ItemPricePack[]
+  skuStocks      SkuStock[]
+  stockMovements StockMovement[]
+  purchaseLines  PurchaseLine[]
+  saleLines      SaleLine[]
+  stockAudits    StockAudit[]
+
+  @@unique([shopId, skuCode])
+  @@index([shopId, updatedAt], map: "idx_items_shop_updated")
+  @@map("items")
+}
+
+model ItemUomConversion {
+  id           String   @id @db.Uuid
+  shopId       String   @map("shop_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  uomId        String   @map("uom_id") @db.Uuid
+  factorToBase BigInt   @map("factor_to_base")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  uom  Uom  @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@unique([itemId, uomId])
+  @@index([shopId, updatedAt], map: "idx_item_conv_shop_updated")
+  @@map("item_uom_conversions")
+}
+
+model ItemPricePack {
+  id            String    @id @db.Uuid
+  shopId        String    @map("shop_id") @db.Uuid
+  itemId        String    @map("item_id") @db.Uuid
+  uomId         String    @map("uom_id") @db.Uuid
+  packQty       BigInt    @map("pack_qty")
+  baseQty       BigInt    @map("base_qty")
+  pricePaise    BigInt    @map("price_paise")
+  status        String    @default("active")
+  effectiveFrom DateTime  @default(now()) @map("effective_from") @db.Timestamptz(6)
+  createdBy     String?   @map("created_by") @db.Uuid
+  approvedBy    String?   @map("approved_by") @db.Uuid
+  approvedAt    DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  uom  Uom  @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, updatedAt], map: "idx_price_packs_shop_updated")
+  @@map("item_price_packs")
+}
+
+model Customer {
+  id        String   @id @db.Uuid
+  shopId    String   @map("shop_id") @db.Uuid
+  name      String
+  phone     String?
+  address   String?
+  notes     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  version   Int      @default(1)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop     Shop             @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  sales    Sale[]
+  payments Payment[]
+  ledger   CustomerLedger[]
+
+  @@index([shopId, updatedAt], map: "idx_customers_shop_updated")
+  @@map("customers")
+}
+
+model SkuStock {
+  shopId    String   @map("shop_id") @db.Uuid
+  itemId    String   @map("item_id") @db.Uuid
+  qtyBase   BigInt   @default(0) @map("qty_base")
+  version   BigInt   @default(0)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@id([shopId, itemId])
+  @@index([shopId, updatedAt], map: "idx_sku_stock_shop_updated")
+  @@map("sku_stock")
+}
+
+model StockMovement {
+  id               String   @id @db.Uuid
+  shopId           String   @map("shop_id") @db.Uuid
+  itemId           String   @map("item_id") @db.Uuid
+  qtyDeltaBase     BigInt   @map("qty_delta_base")
+  movementType     String   @map("movement_type")
+  refType          String   @map("ref_type")
+  refId            String   @map("ref_id") @db.Uuid
+  note             String?
+  deviceId         String?  @map("device_id")
+  createdBy        String?  @map("created_by") @db.Uuid
+  eventTime        DateTime @map("event_time") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, serverReceivedAt], map: "idx_stock_movements_shop_time")
+  @@index([shopId, itemId, eventTime(sort: Desc)], map: "idx_stock_movements_item")
+  @@map("stock_movements")
+}
+
+model Purchase {
+  id               String   @id @db.Uuid
+  shopId           String   @map("shop_id") @db.Uuid
+  purchaseNo       String   @map("purchase_no")
+  supplierName     String?  @map("supplier_name")
+  supplierRef      String?  @map("supplier_ref")
+  notes            String?
+  totalCostPaise   BigInt   @default(0) @map("total_cost_paise")
+  status           String   @default("posted")
+  deviceId         String?  @map("device_id")
+  createdBy        String?  @map("created_by") @db.Uuid
+  purchaseTime     DateTime @map("purchase_time") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop  Shop           @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  lines PurchaseLine[]
+
+  @@index([shopId, serverReceivedAt], map: "idx_purchases_shop_time")
+  @@map("purchases")
+}
+
+model PurchaseLine {
+  id                       String   @id @db.Uuid
+  shopId                   String   @map("shop_id") @db.Uuid
+  purchaseId               String   @map("purchase_id") @db.Uuid
+  itemId                   String   @map("item_id") @db.Uuid
+  itemNameSnapshot         String   @map("item_name_snapshot")
+  uomId                    String   @map("uom_id") @db.Uuid
+  uomCodeSnapshot          String   @map("uom_code_snapshot")
+  enteredQty               BigInt   @map("entered_qty")
+  conversionFactorSnapshot BigInt   @map("conversion_factor_snapshot")
+  baseQty                  BigInt   @map("base_qty")
+  unitCostPaise            BigInt   @map("unit_cost_paise")
+  lineCostPaise            BigInt   @map("line_cost_paise")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  item     Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  uom      Uom      @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId], map: "idx_purchase_lines_purchase")
+  @@map("purchase_lines")
+}
+
+model Sale {
+  id                   String   @id @db.Uuid
+  shopId               String   @map("shop_id") @db.Uuid
+  orderNo              String   @map("order_no")
+  customerId           String?  @map("customer_id") @db.Uuid
+  customerNameSnapshot String?  @map("customer_name_snapshot")
+  subtotalPaise        BigInt   @map("subtotal_paise")
+  discountPaise        BigInt   @default(0) @map("discount_paise")
+  finalTotalPaise      BigInt   @map("final_total_paise")
+  collectedPaise       BigInt   @default(0) @map("collected_paise")
+  notes                String?
+  status               String   @default("completed")
+  deviceId             String?  @map("device_id")
+  createdBy            String?  @map("created_by") @db.Uuid
+  saleTime             DateTime @map("sale_time") @db.Timestamptz(6)
+  serverReceivedAt     DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop     Shop       @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  customer Customer?  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  lines    SaleLine[]
+
+  @@index([shopId, serverReceivedAt], map: "idx_sales_shop_received")
+  @@index([shopId, saleTime(sort: Desc)], map: "idx_sales_shop_sale_time")
+  @@map("sales")
+}
+
+model SaleLine {
+  id                       String   @id @db.Uuid
+  shopId                   String   @map("shop_id") @db.Uuid
+  saleId                   String   @map("sale_id") @db.Uuid
+  itemId                   String   @map("item_id") @db.Uuid
+  itemNameSnapshot         String   @map("item_name_snapshot")
+  skuCodeSnapshot          String   @map("sku_code_snapshot")
+  uomId                    String   @map("uom_id") @db.Uuid
+  uomCodeSnapshot          String   @map("uom_code_snapshot")
+  enteredQty               BigInt   @map("entered_qty")
+  conversionFactorSnapshot BigInt   @map("conversion_factor_snapshot")
+  baseQty                  BigInt   @map("base_qty")
+  calculatedPaise          BigInt   @map("calculated_paise")
+  lineDiscountPaise        BigInt   @default(0) @map("line_discount_paise")
+  finalLinePaise           BigInt   @map("final_line_paise")
+  isManualPrice            Boolean  @default(false) @map("is_manual_price")
+  pricingBreakdownJson     Json     @default("[]") @map("pricing_breakdown_json")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  uom  Uom  @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([saleId], map: "idx_sale_lines_sale")
+  @@map("sale_lines")
+}
+
+model Payment {
+  id               String   @id @db.Uuid
+  shopId           String   @map("shop_id") @db.Uuid
+  customerId       String   @map("customer_id") @db.Uuid
+  amountPaise      BigInt   @map("amount_paise")
+  method           String?
+  notes            String?
+  status           String   @default("posted")
+  deviceId         String?  @map("device_id")
+  createdBy        String?  @map("created_by") @db.Uuid
+  paymentTime      DateTime @map("payment_time") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, serverReceivedAt], map: "idx_payments_shop_received")
+  @@map("payments")
+}
+
+model CustomerLedger {
+  id               String   @id @db.Uuid
+  shopId           String   @map("shop_id") @db.Uuid
+  customerId       String   @map("customer_id") @db.Uuid
+  entryType        String   @map("entry_type")
+  amountPaise      BigInt   @map("amount_paise")
+  refType          String   @map("ref_type")
+  refId            String   @map("ref_id") @db.Uuid
+  notes            String?
+  deviceId         String?  @map("device_id")
+  createdBy        String?  @map("created_by") @db.Uuid
+  eventTime        DateTime @map("event_time") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, serverReceivedAt], map: "idx_customer_ledger_shop_received")
+  @@index([shopId, customerId, eventTime(sort: Desc)], map: "idx_customer_ledger_customer")
+  @@map("customer_ledger")
+}
+
+model StockAudit {
+  id               String   @id @db.Uuid
+  shopId           String   @map("shop_id") @db.Uuid
+  itemId           String   @map("item_id") @db.Uuid
+  systemQtyBase    BigInt   @map("system_qty_base")
+  countedQtyBase   BigInt   @map("counted_qty_base")
+  diffQtyBase      BigInt   @map("diff_qty_base")
+  reason           String?
+  deviceId         String?  @map("device_id")
+  createdBy        String?  @map("created_by") @db.Uuid
+  auditTime        DateTime @map("audit_time") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, serverReceivedAt], map: "idx_stock_audits_shop_received")
+  @@map("stock_audits")
+}
+
+model SyncEvent {
+  eventId     String   @id @map("event_id") @db.Uuid
+  shopId      String   @map("shop_id") @db.Uuid
+  deviceId    String   @map("device_id")
+  eventType   String   @map("event_type")
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  payload     Json
+  result      Json     @default("{}")
+  receivedAt  DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, receivedAt(sort: Desc)], map: "idx_sync_events_shop_received")
+  @@map("sync_events")
+}

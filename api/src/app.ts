@@ -1,7 +1,7 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { query } from "./lib/db.js";
+import { getPrisma } from "./lib/prisma.js";
 import { meRouter } from "./routes/me.js";
 import { pricingRouter } from "./routes/pricing.js";
 import { reportsRouter } from "./routes/reports.js";
@@ -20,8 +20,8 @@ export function createApp() {
 
   app.get("/health", async (_req, res) => {
     try {
-      await query("select 1");
-      res.json({ status: "ok", db: "connected", service: "io-manager-api", version: "2.0.0" });
+      await getPrisma().$queryRaw`select 1`;
+      res.json({ status: "ok", db: "connected", orm: "prisma", service: "io-manager-api", version: "2.0.0" });
     } catch (err) {
       res.status(503).json({
         status: "error",
