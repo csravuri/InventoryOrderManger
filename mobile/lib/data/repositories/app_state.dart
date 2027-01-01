@@ -1,0 +1,284 @@
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/app_config.dart';
+import '../../domain/models/shop_models.dart';
+import '../services/api_client.dart';
+import 'shop_repository.dart';
+
+class AppState extends ChangeNotifier {
+  AppState({required this.repository}) {
+    apiClient = ApiClient(accessTokenProvider: () {
+      if (isDemoMode || !AppConfig.isSupabaseConfigured) return null;
+      return Supabase.instance.client.auth.currentSession?.accessToken;
+    });
+  }
+
+  final ShopRepository repository;
+  late final ApiClient apiClient;
+
+  bool initialized = false;
+  bool isAuthenticated = false;
+  bool isDemoMode = false;
+  bool isOnline = false;
+  bool isSyncing = false;
+  String? userEmail;
+  String deviceId = '';
+  List<Shop> shops = [];
+  Shop? activeShop;
+  int pendingSyncCount = 0;
+  String? lastSyncTime;
+  String? lastSyncMessage;
+  int shopDataRevision = 0;
+
+  StreamSubscription<List<ConnectivityResult>>? _connSub;
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    var savedDevice = prefs.getString('device_id');
+    if (savedDevice == null || savedDevice.isEmpty) {
+      savedDevice = const Uuid().v4();
+      await prefs.setString('device_id', savedDevice);
+    }
+    deviceId = savedDevice;
+
+    final conn = await Connectivity().checkConnectivity();
+    isOnline = conn.any((c) => c != ConnectivityResult.none);
+    _connSub = Connectivity().onConnectivityChanged.listen((results) {
+      final nowOnline = results.any((c) => c != ConnectivityResult.none);
+      if (nowOnline != isOnline) {
+        isOnline = nowOnline;
+        notifyListeners();
+      }
+    });
+
+    final demoSaved = prefs.getBool('demo_mode') ?? false;
+    if (demoSaved) {
+      await _activateDemo(prefs);
+    } else if (AppConfig.isSupabaseConfigured) {
+      final session = Supabase.instance.client.auth.currentSession;
+      if (session != null) {
+        isAuthenticated = true;
+        userEmail = session.user.email;
+        await _loadShopsFromCacheAndServer(prefs);
+      }
+    }
+
+    initialized = true;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _connSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> enterDemoMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('demo_mode', true);
+    await _activateDemo(prefs);
+    notifyListeners();
+  }
+
+  Future<void> _activateDemo(SharedPreferences prefs) async {
+    isDemoMode = true;
+    isAuthenticated = true;
+    userEmail = 'demo@local';
+    shops = await repository.seedOfflineDemoShops();
+    final savedShopId = prefs.getString('active_shop_id');
+    activeShop = shops.firstWhere(
+      (s) => s.id == savedShopId,
+      orElse: () => shops.first,
+    );
+    await _refreshShopSyncMeta();
+    shopDataRevision++;
+  }
+
+  Future<void> signInWithEmail(String email, String password) async {
+    if (!AppConfig.isSupabaseConfigured) {
+      throw Exception(
+        'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_ANON_KEY=..., or use Offline Demo Mode.',
+      );
+    }
+    final res = await Supabase.instance.client.auth.signInWithPassword(
+      email: email.trim(),
+      password: password,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('demo_mode', false);
+    isDemoMode = false;
+    isAuthenticated = true;
+    userEmail = res.user?.email;
+    await _loadShopsFromCacheAndServer(prefs);
+    notifyListeners();
+  }
+
+  Future<void> signUpWithEmail(String email, String password) async {
+    if (!AppConfig.isSupabaseConfigured) {
+      throw Exception('Supabase keys are not configured yet.');
+    }
+    final res = await Supabase.instance.client.auth.signUp(
+      email: email.trim(),
+      password: password,
+    );
+    if (res.session == null) {
+      throw Exception('Account created! Verify your email, then sign in.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('demo_mode', false);
+    isDemoMode = false;
+    isAuthenticated = true;
+    userEmail = res.user?.email;
+    await _loadShopsFromCacheAndServer(prefs);
+    notifyListeners();
+  }
+
+  Future<void> _loadShopsFromCacheAndServer(SharedPreferences prefs) async {
+    shops = await repository.getShops();
+    if (isOnline && AppConfig.isApiConfigured) {
+      try {
+        final remoteShops = await apiClient.fetchMyShops();
+        await repository.saveShops(remoteShops);
+        shops = remoteShops;
+      } catch (e) {
+        lastSyncMessage = 'Using cached shops ($e)';
+      }
+    }
+    if (shops.isNotEmpty) {
+      final savedShopId = prefs.getString('active_shop_id');
+      activeShop = shops.firstWhere(
+        (s) => s.id == savedShopId,
+        orElse: () => shops.first,
+      );
+      await repository.seedDefaultUomsIfEmpty(
+        activeShop!.id,
+        queue: !isDemoMode,
+      );
+      await _refreshShopSyncMeta();
+    } else {
+      activeShop = null;
+    }
+    shopDataRevision++;
+  }
+
+  Future<void> switchShop(Shop shop) async {
+    if (activeShop?.id == shop.id) return;
+    activeShop = shop;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('active_shop_id', shop.id);
+    await _refreshShopSyncMeta();
+    shopDataRevision++;
+    notifyListeners();
+  }
+
+  Future<Shop> createShop({
+    required String name,
+    required String code,
+    String? phone,
+    String? address,
+  }) async {
+    Shop created;
+    if (isDemoMode || !AppConfig.isApiConfigured) {
+      created = Shop(
+        id: const Uuid().v4(),
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        role: 'owner',
+        phone: phone?.trim(),
+        address: address?.trim(),
+      );
+      await repository.saveShops([created]);
+      await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
+    } else {
+      created = await apiClient.createShop(
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        phone: phone?.trim(),
+        address: address?.trim(),
+      );
+      await repository.saveShops([created]);
+      await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
+    }
+    shops = await repository.getShops();
+    await switchShop(created);
+    return created;
+  }
+
+  Future<void> markDataChanged() async {
+    await _refreshShopSyncMeta();
+    shopDataRevision++;
+    notifyListeners();
+  }
+
+  Future<void> _refreshShopSyncMeta() async {
+    final shop = activeShop;
+    if (shop == null) {
+      pendingSyncCount = 0;
+      lastSyncTime = null;
+      return;
+    }
+    pendingSyncCount = await repository.getPendingSyncCount(shop.id);
+    final prefs = await SharedPreferences.getInstance();
+    lastSyncTime = prefs.getString('last_sync_${shop.id}');
+  }
+
+  Future<void> syncNow() async {
+    final shop = activeShop;
+    if (shop == null || isSyncing) return;
+    if (isDemoMode) {
+      lastSyncMessage = 'Offline Demo Mode — data stays on this phone.';
+      notifyListeners();
+      return;
+    }
+    if (!AppConfig.isApiConfigured) {
+      lastSyncMessage = 'Set API_BASE_URL to enable cloud sync.';
+      notifyListeners();
+      return;
+    }
+    if (!isOnline) {
+      lastSyncMessage = 'Offline — changes stay queued safely.';
+      notifyListeners();
+      return;
+    }
+
+    isSyncing = true;
+    notifyListeners();
+    try {
+      lastSyncMessage = await repository.syncShop(
+        apiClient: apiClient,
+        shopId: shop.id,
+        deviceId: deviceId,
+      );
+      await _refreshShopSyncMeta();
+      shopDataRevision++;
+    } catch (e) {
+      lastSyncMessage = 'Sync failed: $e';
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOut() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('demo_mode', false);
+    if (AppConfig.isSupabaseConfigured && !isDemoMode) {
+      await Supabase.instance.client.auth.signOut();
+    }
+    isDemoMode = false;
+    isAuthenticated = false;
+    userEmail = null;
+    shops = [];
+    activeShop = null;
+    pendingSyncCount = 0;
+    lastSyncTime = null;
+    lastSyncMessage = null;
+    notifyListeners();
+  }
+}
