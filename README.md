@@ -1,39 +1,46 @@
-# InventoryOrderManger
-To track items, Inventory and Orders
+# IO Manager (v2)
 
-# Tasks
-- Create Items with Name, Sell price, Purchase price, Description and Stock Quantity
-- View created Items
-- Search Items and update if needed, or can be deleted by tap and hold
-- Create Order with customer name, and Items with requied Qty
-- Item price will be loaded automatically and can be modified if required
-- Items can be created from Order on the go if required
-- Item line price and total price will be calculated automatically and loaded
-- View order, search and update 
+Offline-first, multi-shop inventory & counter sales app for Android, backed by Node.js API (Render) + Supabase (PostgreSQL, Auth, Storage).
 
-## Comming soon
-- Export 
-- Backup
+## Repository Layout
 
-# Screenshots
+- `mobile/` — Flutter Android app (`com.csravuri.iomanager`), SQLite offline storage, multi-shop hamburger drawer, cheapest-combination price-pack calculator, WhatsApp text bill share.
+- `api/` — Node.js 22 + TypeScript Express API (deployable to Render free tier via `render.yaml`).
+- `supabase/` — PostgreSQL schema migrations, RLS policies, immutability triggers, atomic RPC helpers, and Storage setup.
+- `shared/` — Shared pricing test vectors (`pricing_test_vectors.json`) executed by both `api/` and `mobile/` tests.
+- `legacy/` — Archived .NET MAUI v1 app.
+- `docs/` — Product requirements document (PRD).
 
-<img src="./screenshots/Screenshot_1610474701.png" width=250>
-<img src="./screenshots/Screenshot_1610474707.png" width=250>
-<img src="./screenshots/Screenshot_1610474714.png" width=250>
-<img src="./screenshots/Screenshot_1610474926.png" width=250>
-<img src="./screenshots/Screenshot_1610474948.png" width=250>
-<img src="./screenshots/Screenshot_1610474981.png" width=250>
-<img src="./screenshots/Screenshot_1610475039.png" width=250>
-<img src="./screenshots/Screenshot_1610475048.png" width=250>
-<img src="./screenshots/Screenshot_1610475060.png" width=250>
-<img src="./screenshots/Screenshot_1610475064.png" width=250>
-<img src="./screenshots/Screenshot_1610475181.png" width=250>
-<img src="./screenshots/Screenshot_1610475188.png" width=250>
-<img src="./screenshots/Screenshot_1610475197.png" width=250>
-<img src="./screenshots/Screenshot_1610475201.png" width=250>
-<img src="./screenshots/Screenshot_1610475226.png" width=250>
-<img src="./screenshots/Screenshot_1610475236.png" width=250>
-<img src="./screenshots/Screenshot_1610475245.png" width=250>
-<img src="./screenshots/Screenshot_1610475251.png" width=250>
+## Quick Start
 
+### 1. Supabase
+1. Open your Supabase project -> **SQL Editor**.
+2. Run [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
+3. Run [`supabase/storage_setup.sql`](supabase/storage_setup.sql).
 
+### 2. Node.js API (Local or Render)
+```bash
+cd api
+cp .env.example .env   # Fill SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY
+npm install
+npm test
+npm run dev
+```
+For Render: deploy using [`render.yaml`](render.yaml) (free plan) and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables.
+
+### 3. Flutter Android App
+Run immediately in **Offline Demo Mode** (2 pre-loaded independent shops) without any backend keys:
+```bash
+cd mobile
+flutter pub get
+flutter test
+flutter run
+```
+To connect your Supabase project + Render API:
+```bash
+flutter run \
+  --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=YOUR_ANON_KEY \
+  --dart-define=API_BASE_URL=https://YOUR_RENDER_SERVICE.onrender.com
+```
+Never pass `SUPABASE_SERVICE_ROLE_KEY` to the Flutter app.
