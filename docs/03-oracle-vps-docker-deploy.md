@@ -2,7 +2,7 @@
 
 This guide covers building and testing `api/` in Docker **locally**, then deploying it to an **Oracle Cloud VPS (Ubuntu)** behind **Caddy** for automatic HTTPS (Let's Encrypt).
 
-> **Note:** `api/Dockerfile`, `docker-compose.yml`, and `Caddyfile` are **templates below** — they are not committed to the repo root yet. Let me know when you want me to add them and commit on `v2`.
+> **Status:** `api/Dockerfile`, `api/.dockerignore`, `docker-compose.yml`, `Caddyfile`, and root `.env.example` are committed in the repo. No paid domain is required — set `API_DOMAIN` in root `.env` to a free DuckDNS subdomain (e.g. `myshop-api.duckdns.org`) or `<VPS_IP>.sslip.io` for automatic Let's Encrypt HTTPS via Caddy.
 
 ---
 

@@ -63,9 +63,12 @@ flowchart LR
 
 ## Current Repo Status (Docs vs Code)
 
-- **Already implemented:** Prisma 6 schema (`api/prisma/schema.prisma`), Node.js API (`api/`), Flutter Android app (`mobile/`), Supabase SQL reference (`supabase/`).
-- **Planned follow-ups referenced in these guides:**
-  - `api/Dockerfile`, `docker-compose.yml`, and `Caddyfile` (templates provided in [03 — Oracle VPS Docker Deploy](03-oracle-vps-docker-deploy.md)).
-  - Cloudflare R2 presigned-upload endpoint in `api/` and switching `mobile/lib/data/services/image_service.dart` away from Supabase Storage (details in [02 — Cloudflare R2](02-cloudflare-r2-photos.md)).
-  - Debug-only `android:usesCleartextTraffic="true"` in `mobile/android/app/src/debug/AndroidManifest.xml` for local `http://` API calls.
-  - Bumping `mobile/pubspec.yaml` version above the legacy Play Store build (`1.5` build `5` → e.g. `2.0.0+6`).
+- **Already implemented:**
+  - Prisma 6 schema (`api/prisma/schema.prisma`) and Node.js API (`api/`)
+  - Docker deployment files (`api/Dockerfile`, `api/.dockerignore`, `docker-compose.yml`, `Caddyfile`, root `.env.example`)
+  - Cloudflare R2 presigned-upload endpoint (`POST /v1/shops/:shopId/images/upload-url`) and Flutter R2 upload client (`mobile/lib/data/services/image_service.dart`, with offline local-file fallback)
+  - Flutter Android app (`mobile/`), debug-only `usesCleartextTraffic="true"`, version `2.0.0+6` (above legacy `1.5` build `5`), and optional `android/key.properties` release signing loader
+- **What you still supply (secrets / infra only):**
+  - `api/.env` (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, optional `R2_*`)
+  - Root `.env` (`API_DOMAIN`, e.g. free `myshop-api.duckdns.org` or `<VPS_IP>.sslip.io` — no paid domain required!)
+  - `mobile/android/key.properties` + `.jks` upload keystore (only needed for Play Store AAB release)

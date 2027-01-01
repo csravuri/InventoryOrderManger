@@ -2,7 +2,7 @@
 
 Cloudflare R2 stores compressed item photos with **S3-compatible APIs** and **zero egress fees** (free tier includes generous monthly storage and read/write quotas — Cloudflare requires a payment method on file to activate R2 even if usage stays within free limits).
 
-> **Important status note:** `mobile/lib/data/services/image_service.dart` currently uploads to **Supabase Storage** (`item-images`). Follow the setup below to prepare R2, then see [Code Wiring Needed](#code-wiring-needed-to-switch-from-supabase-storage-to-r2) before switching the app over.
+> **Status:** R2 presigned upload is now wired in `api/` (`POST /v1/shops/:shopId/images/upload-url`) and `mobile/lib/data/services/image_service.dart`. Until `R2_*` env vars are set in `api/.env`, the API returns `503` cleanly and the phone keeps local photo file paths so saving items never breaks.
 
 ---
 

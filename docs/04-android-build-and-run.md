@@ -43,7 +43,7 @@ Tap **"Try Offline Demo Shop (2 Shops)"** on the login screen to test:
 
 ### 4. Run Connected to Local API + Supabase Auth
 
-> **Local `http://` note:** Android blocks plain HTTP unless `android:usesCleartextTraffic="true"` is added to [`mobile/android/app/src/debug/AndroidManifest.xml`](../mobile/android/app/src/debug/AndroidManifest.xml) (**debug only** — keep release HTTPS-only!).
+> **Local `http://` note:** Debug builds already allow plain HTTP via `android:usesCleartextTraffic="true"` in [`mobile/android/app/src/debug/AndroidManifest.xml`](../mobile/android/app/src/debug/AndroidManifest.xml) (**debug only** — release builds stay HTTPS-only!).
 
 Start the API first (`cd api; npm run dev`), then run Flutter:
 
@@ -83,11 +83,7 @@ Output: `mobile\build\app\outputs\flutter-apk\app-debug.apk`
 ### 1. Check Version Code Before Every Upload
 The legacy .NET MAUI app was **`1.5` (versionCode `5`)**. Google Play rejects any upload whose `versionCode` is not strictly higher than the previous upload!
 
-In [`mobile/pubspec.yaml`](../mobile/pubspec.yaml), update before your first v2 upload:
-```yaml
-version: 2.0.0+6
-```
-(`2.0.0` = `versionName`, `6` = `versionCode` — increment `+N` on every Play Store upload.)
+[`mobile/pubspec.yaml`](../mobile/pubspec.yaml) is already bumped to **`2.0.0+6`** (above legacy `1.5` build `5`). Increment `+N` on every subsequent Play Store upload.
 
 ### 2. Signing Keystore (Critical for Play Store Updates!)
 - **If updating the existing `com.csravuri.iomanager` Play Store listing:**
@@ -107,7 +103,7 @@ keyAlias=upload
 storeFile=d:/secrets/io-manager-upload.jks
 ```
 
-Update `mobile/android/app/build.gradle.kts` `signingConfigs` + `buildTypes.release` to load `key.properties` instead of `debug` signing before building for Play Store.
+`mobile/android/app/build.gradle.kts` already loads `android/key.properties` when present (template at [`mobile/android/key.properties.example`](../mobile/android/key.properties.example)), falling back to debug signing only if `key.properties` doesn't exist yet.
 
 ### 3. Build the Production App Bundle (AAB)
 Use **HTTPS** and your **production** Supabase project + Oracle VPS domain:
