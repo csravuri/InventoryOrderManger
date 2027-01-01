@@ -119,11 +119,11 @@ Why this matters:
 - Blocks anyone with the public `SUPABASE_ANON_KEY` from reading/modifying tables via Supabase's PostgREST API directly.
 - Blocks accidental physical `DELETE` of posted sales, purchases, payments, stock movements, and ledger rows even from SQL tools.
 
-*(Skip `supabase/storage_setup.sql` once item photos move to Cloudflare R2.)*
+*(Then run [`supabase/storage_setup.sql`](../supabase/storage_setup.sql) for the `item-images` bucket — see [02 — Supabase Storage Item Photos](02-supabase-storage-photos.md).)*
 
 ### 6. Backups & Monitoring
 - Enable Supabase **Database → Backups** (note daily automated backups are on paid plans; on the free tier, schedule a weekly `pg_dump` cron job on your Oracle VPS):
   ```bash
   pg_dump "$SESSION_POOLER_URL" --format=custom --file="/backups/iomanager_$(date +%F).dump"
   ```
-- Keep at least 14 days of dumps off-box or in a private Cloudflare R2 bucket.
+- Keep at least 14 days of dumps off-box.

@@ -1,10 +1,9 @@
 import 'dart:io';
 
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/app_config.dart';
-import 'api_client.dart';
 
 class ImageService {
   final _picker = ImagePicker();
@@ -20,39 +19,29 @@ class ImageService {
     return File(picked.path);
   }
 
-  /// Uploads compressed JPEG bytes directly to Cloudflare R2 via a presigned
-  /// PUT URL issued by the Node.js API. Falls back to the local file path when
-  /// offline, in Demo Mode, or before the API/R2 is configured.
+  /// Uploads compressed JPEG to Supabase Storage bucket `item-images`
+  /// at `{shopId}/{itemId}.jpg`. Falls back to local file path when offline,
+  /// in Demo Mode, or when Supabase is not configured.
   Future<String> saveOrUploadItemPhoto({
     required File file,
     required String shopId,
     required String itemId,
     required bool isDemoMode,
-    required ApiClient apiClient,
   }) async {
-    if (isDemoMode || !AppConfig.isApiConfigured) {
+    if (isDemoMode || !AppConfig.isSupabaseConfigured) {
       return file.path;
     }
     try {
-      final presigned = await apiClient.requestItemImageUploadUrl(
-        shopId: shopId,
-        itemId: itemId,
-        contentType: 'image/jpeg',
-      );
-      final bytes = await file.readAsBytes();
-      final putRes = await http
-          .put(
-            Uri.parse(presigned.uploadUrl),
-            headers: const {'Content-Type': 'image/jpeg'},
-            body: bytes,
-          )
-          .timeout(const Duration(seconds: 45));
-      if (putRes.statusCode >= 200 && putRes.statusCode < 300) {
-        return presigned.publicUrl;
-      }
-      return file.path;
+      final storagePath = '$shopId/$itemId.jpg';
+      final client = Supabase.instance.client;
+      await client.storage.from('item-images').upload(
+            storagePath,
+            file,
+            fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
+          );
+      return client.storage.from('item-images').getPublicUrl(storagePath);
     } catch (_) {
-      // Offline / unconfigured R2 fallback — keep local file path so save never fails.
+      // Offline fallback — keep local file path so item save never fails.
       return file.path;
     }
   }

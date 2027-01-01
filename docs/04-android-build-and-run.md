@@ -131,7 +131,7 @@ Output: `mobile\build\app\outputs\bundle\release\app-release.aab`
 4. Smoke test on real phones before promoting to Production:
    - Sign in with production Supabase Auth
    - Create two shops, switch via hamburger menu, confirm zero data leakage
-   - Record items, price packs, and a photo (verify R2 URL loads)
+   - Record items, price packs, and a photo (verify Supabase Storage URL loads)
    - Turn on **Airplane Mode**, complete a counter sale + customer payment + stock audit
    - Turn Airplane Mode **off**, run **Sync Now**, confirm data arrives on a second phone without duplicates
    - Share a bill via WhatsApp

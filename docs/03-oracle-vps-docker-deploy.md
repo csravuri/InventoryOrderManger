@@ -200,7 +200,6 @@ DATABASE_URL="postgresql://postgres.YOUR_REF:URL_ENCODED_DB_PASS@aws-0-ap-south-
 SUPABASE_URL=https://YOUR_PROD_REF.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=YOUR_PROD_SERVICE_ROLE_KEY
 ALLOWED_ORIGINS=*
-# Add R2_* variables once Cloudflare R2 wiring is added (see 02-cloudflare-r2-photos.md)
 ```
 
 Lock down file permissions:
@@ -262,5 +261,5 @@ docker compose up -d --build api
 docker compose logs -f api       # tail API logs
 docker compose logs -f caddy     # check TLS cert renewal / proxy errors
 docker compose restart api       # restart API without rebuilding
-docker compose down              # stop stack (data stays safe in Supabase & R2)
+docker compose down              # stop stack (data stays safe in Supabase)
 ```

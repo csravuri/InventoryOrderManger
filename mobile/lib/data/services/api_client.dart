@@ -147,26 +147,4 @@ class ApiClient {
         .timeout(const Duration(seconds: 75));
     return _handle(res);
   }
-
-  Future<({String uploadUrl, String publicUrl})> requestItemImageUploadUrl({
-    required String shopId,
-    required String itemId,
-    String contentType = 'image/jpeg',
-  }) async {
-    final res = await _client
-        .post(
-          Uri.parse('$_base/v1/shops/$shopId/images/upload-url'),
-          headers: _headers(),
-          body: jsonEncode({
-            'itemId': itemId,
-            'contentType': contentType,
-          }),
-        )
-        .timeout(const Duration(seconds: 30));
-    final body = await _handle(res);
-    return (
-      uploadUrl: body['uploadUrl'] as String,
-      publicUrl: body['publicUrl'] as String,
-    );
-  }
 }

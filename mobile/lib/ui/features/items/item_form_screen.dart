@@ -231,7 +231,6 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           shopId: shop.id,
           itemId: _itemId,
           isDemoMode: widget.appState.isDemoMode,
-          apiClient: widget.appState.apiClient,
         );
       }
 
