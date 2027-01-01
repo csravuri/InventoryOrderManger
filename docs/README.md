@@ -51,7 +51,7 @@ flowchart LR
 |---|---|---|---|
 | `SUPABASE_URL` | `https://DEV_REF.supabase.co` | `https://DEV_REF.supabase.co` | `https://PROD_REF.supabase.co` |
 | `SUPABASE_ANON_KEY` | Dev anon/publishable key | Dev anon/publishable key | Prod anon/publishable key |
-| `API_BASE_URL` | `http://10.0.2.2:3000` | `http://<PC_LAN_IP>:3000` | `https://api.yourdomain.com` |
+| `API_BASE_URL` | `http://10.0.2.2:3000` | `http://<PC_LAN_IP>:3000` | `https://iomanager.ineedpg.in` |
 
 > **Security rule:** Never pass `SUPABASE_SERVICE_ROLE_KEY` or `DATABASE_URL` into the Flutter app or commit `.env` / keystore files to Git.
 

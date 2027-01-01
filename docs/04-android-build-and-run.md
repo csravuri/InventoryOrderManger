@@ -118,7 +118,7 @@ flutter test
 flutter build appbundle --release `
   --dart-define=SUPABASE_URL=https://YOUR_PROD_REF.supabase.co `
   --dart-define=SUPABASE_ANON_KEY=YOUR_PROD_ANON_OR_PUBLISHABLE_KEY `
-  --dart-define=API_BASE_URL=https://api.yourdomain.com
+  --dart-define=API_BASE_URL=https://iomanager.ineedpg.in
 ```
 Output: `mobile\build\app\outputs\bundle\release\app-release.aab`
 

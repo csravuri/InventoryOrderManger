@@ -108,10 +108,10 @@ volumes:
 ```
 
 ### `Caddyfile` (at repo root)
-Replace `api.yourdomain.com` with your DNS `A` record pointing to the Oracle VPS public IP:
+Root `.env` sets `API_DOMAIN=iomanager.ineedpg.in` with a DNS `A` record pointing to the Oracle VPS public IP (no edits needed in `Caddyfile` — it reads `{$API_DOMAIN}`):
 
 ```caddyfile
-api.yourdomain.com {
+{$API_DOMAIN} {
     reverse_proxy api:3000
 }
 ```
@@ -148,7 +148,7 @@ Expected: `{"status":"ok","db":"connected","orm":"prisma","service":"io-manager-
 
 ### 1. DNS Record
 In your domain registrar / Cloudflare DNS, create an `A` record:
-- **Name:** `api` (gives `api.yourdomain.com`)
+- **Name:** `iomanager` (under `ineedpg.in` → gives `iomanager.ineedpg.in`)
 - **Value:** Your Oracle VPS **Public IPv4**
 - If using Cloudflare DNS, start with **DNS only (grey cloud)** while Caddy issues its first Let's Encrypt certificate (you can switch to proxied later with SSL mode **Full (strict)**).
 
@@ -229,7 +229,7 @@ docker compose logs -f --tail=50
 
 ### 7. Verify HTTPS Endpoint
 ```bash
-curl https://api.yourdomain.com/health
+curl https://iomanager.ineedpg.in/health
 ```
 Expected: `{"status":"ok","db":"connected","orm":"prisma","service":"io-manager-api","version":"2.0.0"}`
 
