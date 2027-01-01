@@ -255,9 +255,9 @@ class AppDrawer extends StatelessWidget {
               appState.isDemoMode ? 'Exit Demo Mode' : 'Sign Out',
               style: const TextStyle(color: AppTheme.danger),
             ),
-            subtitle: appState.userEmail != null
+            subtitle: appState.userPhone != null
                 ? Text(
-                    appState.userEmail!,
+                    appState.userPhone!,
                     style: const TextStyle(fontSize: 11),
                     overflow: TextOverflow.ellipsis,
                   )

@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from "../lib/supabase.js";
 export interface AuthenticatedUser {
   id: string;
   email?: string;
+  phone?: string;
 }
 
 declare global {
@@ -40,6 +41,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   req.user = {
     id: data.user.id,
     email: data.user.email,
+    phone: data.user.phone,
   };
   next();
 }

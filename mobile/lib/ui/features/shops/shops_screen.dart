@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/country_codes.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/shop_models.dart';
 import '../../core/app_theme.dart';
@@ -81,17 +83,18 @@ class _ShopsScreenState extends State<ShopsScreen> {
   Future<void> _addMember() async {
     final shop = widget.appState.activeShop;
     if (shop == null) return;
-    final res = await showDialog<({String email, String role})>(
+    final res = await showDialog<({String phone, String role, String? displayName})>(
       context: context,
       builder: (_) => _AddMemberDialog(shopName: shop.name),
     );
-    if (res == null || res.email.isEmpty || !mounted) return;
+    if (res == null || res.phone.isEmpty || !mounted) return;
 
     try {
       await widget.appState.apiClient.addMember(
         shopId: shop.id,
-        email: res.email,
+        phone: res.phone,
         role: res.role,
+        displayName: res.displayName,
       );
       await _loadMembers();
     } catch (e) {
@@ -274,12 +277,15 @@ class _AddMemberDialog extends StatefulWidget {
 }
 
 class _AddMemberDialogState extends State<_AddMemberDialog> {
-  final _emailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
   String _role = 'worker';
+  String? _error;
 
   @override
   void dispose() {
-    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    _nameCtrl.dispose();
     super.dispose();
   }
 
@@ -290,10 +296,35 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Country',
+              isDense: true,
+              suffixIcon: Icon(Icons.lock_outline, size: 16),
+            ),
+            child: const Text(
+              '🇮🇳  India (+91)',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 10),
           TextField(
-            controller: _emailCtrl,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'User Email *'),
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(CountryOption.india.nationalLength),
+            ],
+            decoration: const InputDecoration(
+              labelText: 'Mobile Number *',
+              prefixText: '+91  ',
+              hintText: '9876543210',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(labelText: 'Name (optional)'),
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
@@ -305,6 +336,10 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
             ],
             onChanged: (v) => setState(() => _role = v ?? 'worker'),
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: const TextStyle(color: AppTheme.danger, fontSize: 12)),
+          ],
         ],
       ),
       actions: [
@@ -313,10 +348,18 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (
-            email: _emailCtrl.text.trim(),
-            role: _role,
-          )),
+          onPressed: () {
+            final normalized = normalizePhoneToE164(_phoneCtrl.text);
+            if (normalized == null) {
+              setState(() => _error = 'Enter a valid 10-digit Indian mobile number.');
+              return;
+            }
+            Navigator.pop(context, (
+              phone: normalized,
+              role: _role,
+              displayName: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
+            ));
+          },
           child: const Text('Add'),
         ),
       ],
