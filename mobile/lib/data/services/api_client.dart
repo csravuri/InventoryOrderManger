@@ -97,7 +97,7 @@ class ApiClient {
 
   Future<ShopMember> addMember({
     required String shopId,
-    required String email,
+    required String phone,
     required String role,
     String? displayName,
   }) async {
@@ -106,7 +106,7 @@ class ApiClient {
           Uri.parse('$_base/v1/shops/$shopId/members'),
           headers: _headers(),
           body: jsonEncode({
-            'email': email,
+            'phone': phone,
             'role': role,
             if (displayName != null && displayName.isNotEmpty)
               'displayName': displayName,

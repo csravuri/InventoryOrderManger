@@ -97,7 +97,7 @@ meRouter.post("/v1/shops", async (req, res) => {
           shopId: createdShop.id,
           userId: user.id,
           role: "owner",
-          displayName: parsed.data.displayName ?? user.email ?? "Owner",
+          displayName: parsed.data.displayName ?? formatUserLabel(user.phone) ?? user.email ?? "Owner",
           email: user.email ?? null,
         },
       });
@@ -148,8 +148,22 @@ meRouter.get("/v1/shops/:shopId/members", requireShopMember, async (req, res, ne
   }
 });
 
+function normalizePhoneDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 10) {
+    return `91${digits}`;
+  }
+  return digits;
+}
+
+function formatUserLabel(phone?: string): string | undefined {
+  if (!phone) return undefined;
+  const digits = normalizePhoneDigits(phone);
+  return digits ? `+${digits}` : undefined;
+}
+
 const addMemberSchema = z.object({
-  email: z.string().trim().email(),
+  phone: z.string().trim().min(10).max(20),
   role: z.enum(["owner", "worker"]).default("worker"),
   displayName: z.string().trim().max(80).optional(),
 });
@@ -161,13 +175,14 @@ meRouter.post(
   async (req, res, next) => {
     const parsed = addMemberSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "Invalid member data", details: parsed.error.flatten() });
+      res.status(400).json({ error: "Invalid mobile number", details: parsed.error.flatten() });
       return;
     }
 
     try {
       const supabase = getSupabaseAdmin();
-      const targetEmail = parsed.data.email.toLowerCase();
+      const targetDigits = normalizePhoneDigits(parsed.data.phone);
+      const formattedPhone = `+${targetDigits}`;
 
       const { data: usersPage, error: listErr } = await supabase.auth.admin.listUsers({
         page: 1,
@@ -178,10 +193,14 @@ meRouter.post(
         return;
       }
 
-      const targetUser = usersPage.users.find((u) => u.email?.toLowerCase() === targetEmail);
+      // Supabase strips leading '+' on user.phone internally (e.g. "919876543210").
+      const targetUser = usersPage.users.find(
+        (u) => u.phone && normalizePhoneDigits(u.phone) === targetDigits,
+      );
       if (!targetUser) {
         res.status(404).json({
-          error: "User account not found. Ask the worker to sign up in the app first, then add their email.",
+          error:
+            "User account not found. Ask the worker to sign in once with mobile OTP first, then add their mobile number.",
         });
         return;
       }
@@ -190,16 +209,15 @@ meRouter.post(
         where: { shopId_userId: { shopId: req.shopId!, userId: targetUser.id } },
         update: {
           role: parsed.data.role,
-          displayName: parsed.data.displayName ?? targetEmail,
-          email: targetEmail,
+          displayName: parsed.data.displayName ?? formattedPhone,
           isActive: true,
         },
         create: {
           shopId: req.shopId!,
           userId: targetUser.id,
           role: parsed.data.role,
-          displayName: parsed.data.displayName ?? targetEmail,
-          email: targetEmail,
+          displayName: parsed.data.displayName ?? formattedPhone,
+          email: targetUser.email ?? null,
           isActive: true,
         },
         select: {

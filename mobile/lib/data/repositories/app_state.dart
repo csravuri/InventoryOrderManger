@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/app_config.dart';
+import '../../core/country_codes.dart';
 import '../../domain/models/shop_models.dart';
 import '../services/api_client.dart';
 import 'shop_repository.dart';
@@ -27,7 +28,7 @@ class AppState extends ChangeNotifier {
   bool isDemoMode = false;
   bool isOnline = false;
   bool isSyncing = false;
-  String? userEmail;
+  String? userPhone;
   String deviceId = '';
   List<Shop> shops = [];
   Shop? activeShop;
@@ -64,7 +65,10 @@ class AppState extends ChangeNotifier {
       final session = Supabase.instance.client.auth.currentSession;
       if (session != null) {
         isAuthenticated = true;
-        userEmail = session.user.email;
+        final rawPhone = session.user.phone;
+        userPhone = (rawPhone != null && rawPhone.isNotEmpty)
+            ? formatPhoneDisplay(rawPhone)
+            : null;
         await _loadShopsFromCacheAndServer(prefs);
       }
     }
@@ -89,7 +93,7 @@ class AppState extends ChangeNotifier {
   Future<void> _activateDemo(SharedPreferences prefs) async {
     isDemoMode = true;
     isAuthenticated = true;
-    userEmail = 'demo@local';
+    userPhone = 'Demo Mode (+91)';
     shops = await repository.seedOfflineDemoShops();
     final savedShopId = prefs.getString('active_shop_id');
     activeShop = shops.firstWhere(
@@ -100,41 +104,41 @@ class AppState extends ChangeNotifier {
     shopDataRevision++;
   }
 
-  Future<void> signInWithEmail(String email, String password) async {
+  /// Sends an SMS OTP via Supabase Auth. Creates the user automatically if new.
+  Future<void> sendPhoneOtp(String e164Phone) async {
     if (!AppConfig.isSupabaseConfigured) {
       throw Exception(
         'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_PUBLISHABLE_KEY=..., or use Offline Demo Mode.',
       );
     }
-    final res = await Supabase.instance.client.auth.signInWithPassword(
-      email: email.trim(),
-      password: password,
+    await Supabase.instance.client.auth.signInWithOtp(
+      phone: e164Phone,
+      shouldCreateUser: true,
     );
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', false);
-    isDemoMode = false;
-    isAuthenticated = true;
-    userEmail = res.user?.email;
-    await _loadShopsFromCacheAndServer(prefs);
-    notifyListeners();
   }
 
-  Future<void> signUpWithEmail(String email, String password) async {
+  /// Verifies the SMS OTP and starts the authenticated session.
+  Future<void> verifyPhoneOtp({
+    required String e164Phone,
+    required String otp,
+  }) async {
     if (!AppConfig.isSupabaseConfigured) {
       throw Exception('Supabase keys are not configured yet.');
     }
-    final res = await Supabase.instance.client.auth.signUp(
-      email: email.trim(),
-      password: password,
+    final res = await Supabase.instance.client.auth.verifyOTP(
+      type: OtpType.sms,
+      phone: e164Phone,
+      token: otp.trim(),
     );
     if (res.session == null) {
-      throw Exception('Account created! Verify your email, then sign in.');
+      throw Exception('Invalid or expired OTP. Please try again.');
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('demo_mode', false);
     isDemoMode = false;
     isAuthenticated = true;
-    userEmail = res.user?.email;
+    final rawPhone = res.user?.phone ?? e164Phone;
+    userPhone = formatPhoneDisplay(rawPhone);
     await _loadShopsFromCacheAndServer(prefs);
     notifyListeners();
   }
@@ -273,7 +277,7 @@ class AppState extends ChangeNotifier {
     }
     isDemoMode = false;
     isAuthenticated = false;
-    userEmail = null;
+    userPhone = null;
     shops = [];
     activeShop = null;
     pendingSyncCount = 0;

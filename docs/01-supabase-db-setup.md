@@ -100,14 +100,14 @@ npx prisma migrate deploy    # if prisma/migrations/ exists
 
 *(Note: Once we add `directUrl = env("DIRECT_URL")` to `schema.prisma`, Prisma can automatically read both variables; until then, temporarily passing the port `5432` URL as `DATABASE_URL` during migrations works reliably.)*
 
-### 4. Configure Supabase Auth
+### 4. Configure Supabase Auth (Mobile Number + OTP, India `+91`)
 In Supabase Dashboard → **Authentication**:
 
-1. **Providers → Email**: Enabled.
-2. **Sign In / Up settings**:
-   - **Local/dev testing:** Disable "Confirm email" if you want instant sign-up testing without checking inbox.
-   - **Production:** Keep "Confirm email" **enabled** and configure custom SMTP later if you exceed Supabase's default email rate limit.
-3. **Project Settings → API**: Copy:
+1. **Providers → Phone**: Enable Phone sign-in.
+   - **Free local/pilot testing (no SMS cost):** Scroll to **Test Phone Numbers and OTPs** and add test entries like `919876543210=123456`.
+   - **Production SMS:** Connect an SMS provider supported by Supabase (e.g., Twilio, MessageBird, Vonage, or Textlocal / custom Send SMS Auth Hook for Indian DLT SMS).
+2. **Providers → Email**: Can be turned **off** if you only want mobile OTP login.
+3. **Project Settings → API Keys**: Copy:
    - `Project URL` → `SUPABASE_URL`
    - `Publishable` key (`sb_publishable_...`) → `SUPABASE_PUBLISHABLE_KEY` (Flutter `--dart-define`)
    - `Secret` key (`sb_secret_...`) → `SUPABASE_SECRET_KEY` (Oracle VPS `api/.env` **only**)

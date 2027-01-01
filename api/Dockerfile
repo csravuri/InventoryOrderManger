@@ -1,29 +1,25 @@
-FROM node:22-slim AS builder
+FROM node:22-slim AS base
 WORKDIR /app
 
-# Prisma requires OpenSSL on Debian slim images
+# Prisma requires OpenSSL on Debian slim images (shared once across stages)
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+FROM base AS builder
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim AS runner
-WORKDIR /app
+FROM base AS runner
 ENV NODE_ENV=production
 
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
-COPY package.json package-lock.json ./
+COPY package.json ./
 COPY prisma ./prisma
-RUN npm ci --omit=dev && npx prisma generate
-
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
 USER node
