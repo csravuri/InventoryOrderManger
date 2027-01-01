@@ -1,0 +1,111 @@
+[
+  {
+    "name": "PRD example 1: 5 PCS with 1=17 and 3=50 -> 1x3 + 2x1 = 84",
+    "requestedBaseQty": 5,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1700 },
+      { "id": "p3", "label": "3 PCS", "baseQty": 3, "pricePaise": 5000 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 8400,
+      "lines": [
+        { "packId": "p3", "count": 1, "lineTotalPaise": 5000 },
+        { "packId": "p1", "count": 2, "lineTotalPaise": 3400 }
+      ]
+    }
+  },
+  {
+    "name": "PRD example 2: 6 PCS with 1=17, 3=50, 5=80 -> 1x5 + 1x1 = 97",
+    "requestedBaseQty": 6,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1700 },
+      { "id": "p3", "label": "3 PCS", "baseQty": 3, "pricePaise": 5000 },
+      { "id": "p5", "label": "5 PCS", "baseQty": 5, "pricePaise": 8000 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 9700,
+      "lines": [
+        { "packId": "p5", "count": 1, "lineTotalPaise": 8000 },
+        { "packId": "p1", "count": 1, "lineTotalPaise": 1700 }
+      ]
+    }
+  },
+  {
+    "name": "Larger pack is NOT cheaper: 10 PCS with 1=10, 4=32, 10=90 -> 2x4 + 2x1 = 84",
+    "requestedBaseQty": 10,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1000 },
+      { "id": "p4", "label": "4 PCS", "baseQty": 4, "pricePaise": 3200 },
+      { "id": "p10", "label": "10 PCS", "baseQty": 10, "pricePaise": 9000 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 8400,
+      "lines": [
+        { "packId": "p4", "count": 2, "lineTotalPaise": 6400 },
+        { "packId": "p1", "count": 2, "lineTotalPaise": 2000 }
+      ]
+    }
+  },
+  {
+    "name": "Tie-break prefers fewer packs (larger pack): 6 PCS with 1=10, 3=30, 6=60 -> 1x6 = 60",
+    "requestedBaseQty": 6,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1000 },
+      { "id": "p3", "label": "3 PCS", "baseQty": 3, "pricePaise": 3000 },
+      { "id": "p6", "label": "6 PCS", "baseQty": 6, "pricePaise": 6000 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 6000,
+      "lines": [
+        { "packId": "p6", "count": 1, "lineTotalPaise": 6000 }
+      ]
+    }
+  },
+  {
+    "name": "No exact combination possible: 4 PCS with 3=50, 5=80",
+    "requestedBaseQty": 4,
+    "packs": [
+      { "id": "p3", "label": "3 PCS", "baseQty": 3, "pricePaise": 5000 },
+      { "id": "p5", "label": "5 PCS", "baseQty": 5, "pricePaise": 8000 }
+    ],
+    "expected": {
+      "matched": false,
+      "totalPaise": null,
+      "lines": []
+    }
+  },
+  {
+    "name": "Non-base UOM pack (1 DOZ = 12 PCS): 15 PCS with 1 PCS=10, 1 DOZ=100 -> 1x12 + 3x1 = 130",
+    "requestedBaseQty": 15,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1000 },
+      { "id": "p12", "label": "1 DOZ", "baseQty": 12, "pricePaise": 10000 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 13000,
+      "lines": [
+        { "packId": "p12", "count": 1, "lineTotalPaise": 10000 },
+        { "packId": "p1", "count": 3, "lineTotalPaise": 3000 }
+      ]
+    }
+  },
+  {
+    "name": "Paise precision: 3 PCS with 1=1750 paise -> 5250 paise",
+    "requestedBaseQty": 3,
+    "packs": [
+      { "id": "p1", "label": "1 PCS", "baseQty": 1, "pricePaise": 1750 }
+    ],
+    "expected": {
+      "matched": true,
+      "totalPaise": 5250,
+      "lines": [
+        { "packId": "p1", "count": 3, "lineTotalPaise": 5250 }
+      ]
+    }
+  }
+]
