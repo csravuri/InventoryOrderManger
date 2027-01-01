@@ -53,47 +53,17 @@ class _OrdersHistoryScreenState extends State<OrdersHistoryScreen> {
   }
 
   Future<void> _confirmReverse(SaleRecord sale) async {
-    final reasonCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final res = await showDialog<({bool confirmed, String reason})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reverse Sale?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Posted bills are never deleted. This keeps ${sale.orderNo} as REVERSED and writes compensating stock & ledger entries.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonCtrl,
-              decoration: const InputDecoration(labelText: 'Reason (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Reverse'),
-          ),
-        ],
-      ),
+      builder: (_) => _ReverseSaleDialog(orderNo: sale.orderNo),
     );
-    final reason = reasonCtrl.text.trim();
-    reasonCtrl.dispose();
-    if (ok != true) return;
+    if (res == null || !res.confirmed || !mounted) return;
 
     await widget.appState.repository.reverseSale(
       shopId: widget.appState.activeShop!.id,
       saleId: sale.id,
       deviceId: widget.appState.deviceId,
-      reason: reason.isEmpty ? null : reason,
+      reason: res.reason.isEmpty ? null : res.reason,
       queue: !widget.appState.isDemoMode,
     );
     await widget.appState.markDataChanged();
@@ -238,6 +208,59 @@ class _OrdersHistoryScreenState extends State<OrdersHistoryScreen> {
                         );
                       },
                     ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReverseSaleDialog extends StatefulWidget {
+  const _ReverseSaleDialog({required this.orderNo});
+  final String orderNo;
+
+  @override
+  State<_ReverseSaleDialog> createState() => _ReverseSaleDialogState();
+}
+
+class _ReverseSaleDialogState extends State<_ReverseSaleDialog> {
+  final _reasonCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Reverse Sale?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Posted bills are never deleted. This keeps ${widget.orderNo} as REVERSED and writes compensating stock & ledger entries.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonCtrl,
+            decoration: const InputDecoration(labelText: 'Reason (optional)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
+          onPressed: () => Navigator.pop(context, (
+            confirmed: true,
+            reason: _reasonCtrl.text.trim(),
+          )),
+          child: const Text('Reverse'),
         ),
       ],
     );

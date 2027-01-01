@@ -76,10 +76,10 @@ class AppDrawer extends StatelessWidget {
                   trailing: selected
                       ? const Icon(Icons.check_circle, color: AppTheme.primary)
                       : null,
-                  onTap: () async {
-                    await appState.switchShop(shop);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (context.mounted) Navigator.pop(context);
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.pop(context);
+                    Future.microtask(() => appState.switchShop(shop));
                   },
                 );
               }),

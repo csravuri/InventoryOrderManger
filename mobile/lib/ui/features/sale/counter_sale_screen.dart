@@ -67,11 +67,6 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
   @override
   void didUpdateWidget(covariant CounterSaleScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _cart.clear();
-    _selectedCustomer = null;
-    _discountCtrl.text = '0';
-    _collectedCtrl.text = '0';
-    _collectedManuallyEdited = false;
     _load();
   }
 
@@ -278,40 +273,13 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
   }
 
   Future<void> _setManualPrice(_CartLine line) async {
-    final ctrl = TextEditingController(
-      text: line.manualPricePaise != null
-          ? paiseToInputString(line.manualPricePaise!)
-          : '',
-    );
     final res = await showDialog<int?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Manual price for ${line.itemSummary.item.name}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Total line price (₹)',
-            prefixText: '₹',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, -1),
-            child: const Text('Use Auto'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final paise = parseRupeesToPaise(ctrl.text);
-              Navigator.pop(ctx, paise);
-            },
-            child: const Text('Apply'),
-          ),
-        ],
+      builder: (_) => _ManualPriceDialog(
+        itemName: line.itemSummary.item.name,
+        initialPaise: line.manualPricePaise,
       ),
     );
-    ctrl.dispose();
     if (res == null || !mounted) return;
     setState(() {
       line.manualPricePaise = res == -1 ? null : res;
@@ -774,6 +742,65 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _ManualPriceDialog extends StatefulWidget {
+  const _ManualPriceDialog({
+    required this.itemName,
+    this.initialPaise,
+  });
+
+  final String itemName;
+  final int? initialPaise;
+
+  @override
+  State<_ManualPriceDialog> createState() => _ManualPriceDialogState();
+}
+
+class _ManualPriceDialogState extends State<_ManualPriceDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.initialPaise != null
+          ? paiseToInputString(widget.initialPaise!)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Manual price for ${widget.itemName}'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: const InputDecoration(
+          labelText: 'Total line price (₹)',
+          prefixText: '₹',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, -1),
+          child: const Text('Use Auto'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, parseRupeesToPaise(_ctrl.text)),
+          child: const Text('Apply'),
+        ),
       ],
     );
   }

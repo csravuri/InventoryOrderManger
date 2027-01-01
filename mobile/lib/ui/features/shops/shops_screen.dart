@@ -56,62 +56,17 @@ class _ShopsScreenState extends State<ShopsScreen> {
   }
 
   Future<void> _createShop() async {
-    final nameCtrl = TextEditingController();
-    final codeCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final res = await showDialog<({String name, String code, String? phone})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Create New Shop'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Shop Name *'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: codeCtrl,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(
-                labelText: 'Short Code * (e.g. MAIN, BR2)',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: phoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Phone (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Create'),
-          ),
-        ],
-      ),
+      builder: (_) => const _CreateShopDialog(),
     );
-    final name = nameCtrl.text.trim();
-    final code = codeCtrl.text.trim();
-    final phone = phoneCtrl.text.trim();
-    nameCtrl.dispose();
-    codeCtrl.dispose();
-    phoneCtrl.dispose();
-    if (ok != true || name.isEmpty || code.isEmpty) return;
+    if (res == null || res.name.isEmpty || res.code.isEmpty || !mounted) return;
 
     try {
       await widget.appState.createShop(
-        name: name,
-        code: code,
-        phone: phone.isEmpty ? null : phone,
+        name: res.name,
+        code: res.code,
+        phone: res.phone,
       );
       await _loadMembers();
     } catch (e) {
@@ -126,55 +81,17 @@ class _ShopsScreenState extends State<ShopsScreen> {
   Future<void> _addMember() async {
     final shop = widget.appState.activeShop;
     if (shop == null) return;
-    final emailCtrl = TextEditingController();
-    var role = 'worker';
-    final ok = await showDialog<bool>(
+    final res = await showDialog<({String email, String role})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          title: Text('Add Member to ${shop.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'User Email *'),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: role,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: const [
-                  DropdownMenuItem(value: 'worker', child: Text('Worker')),
-                  DropdownMenuItem(value: 'owner', child: Text('Owner')),
-                ],
-                onChanged: (v) => setModal(() => role = v ?? 'worker'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _AddMemberDialog(shopName: shop.name),
     );
-    final email = emailCtrl.text.trim();
-    emailCtrl.dispose();
-    if (ok != true || email.isEmpty) return;
+    if (res == null || res.email.isEmpty || !mounted) return;
 
     try {
       await widget.appState.apiClient.addMember(
         shopId: shop.id,
-        email: email,
-        role: role,
+        email: res.email,
+        role: res.role,
       );
       await _loadMembers();
     } catch (e) {
@@ -277,6 +194,131 @@ class _ShopsScreenState extends State<ShopsScreen> {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _CreateShopDialog extends StatefulWidget {
+  const _CreateShopDialog();
+
+  @override
+  State<_CreateShopDialog> createState() => _CreateShopDialogState();
+}
+
+class _CreateShopDialogState extends State<_CreateShopDialog> {
+  final _nameCtrl = TextEditingController();
+  final _codeCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _codeCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Create New Shop'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Shop Name *'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _codeCtrl,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(
+              labelText: 'Short Code * (e.g. MAIN, BR2)',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Phone (optional)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            code: _codeCtrl.text.trim(),
+            phone: _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
+          )),
+          child: const Text('Create'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddMemberDialog extends StatefulWidget {
+  const _AddMemberDialog({required this.shopName});
+  final String shopName;
+
+  @override
+  State<_AddMemberDialog> createState() => _AddMemberDialogState();
+}
+
+class _AddMemberDialogState extends State<_AddMemberDialog> {
+  final _emailCtrl = TextEditingController();
+  String _role = 'worker';
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Add Member to ${widget.shopName}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _emailCtrl,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(labelText: 'User Email *'),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: _role,
+            decoration: const InputDecoration(labelText: 'Role'),
+            items: const [
+              DropdownMenuItem(value: 'worker', child: Text('Worker')),
+              DropdownMenuItem(value: 'owner', child: Text('Owner')),
+            ],
+            onChanged: (v) => setState(() => _role = v ?? 'worker'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            email: _emailCtrl.text.trim(),
+            role: _role,
+          )),
+          child: const Text('Add'),
+        ),
       ],
     );
   }

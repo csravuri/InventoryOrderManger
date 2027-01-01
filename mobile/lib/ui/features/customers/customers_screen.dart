@@ -51,65 +51,24 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   Future<void> _addCustomer() async {
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final addrCtrl = TextEditingController();
-
-    final saved = await showDialog<bool>(
+    final result = await showDialog<({String name, String? phone, String? address})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Customer'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Name *'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: phoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Phone (optional)'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: addrCtrl,
-              decoration: const InputDecoration(labelText: 'Address (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      builder: (_) => const _NewCustomerDialog(),
     );
 
-    if (saved == true && nameCtrl.text.trim().isNotEmpty) {
-      await widget.appState.repository.upsertCustomer(
-        Customer(
-          id: const Uuid().v4(),
-          shopId: widget.appState.activeShop!.id,
-          name: nameCtrl.text.trim(),
-          phone: phoneCtrl.text.trim().isEmpty ? null : phoneCtrl.text.trim(),
-          address: addrCtrl.text.trim().isEmpty ? null : addrCtrl.text.trim(),
-        ),
-        queue: !widget.appState.isDemoMode,
-      );
-      await widget.appState.markDataChanged();
-      await _load();
-    }
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
-    addrCtrl.dispose();
+    if (result == null || result.name.isEmpty || !mounted) return;
+    await widget.appState.repository.upsertCustomer(
+      Customer(
+        id: const Uuid().v4(),
+        shopId: widget.appState.activeShop!.id,
+        name: result.name,
+        phone: result.phone,
+        address: result.address,
+      ),
+      queue: !widget.appState.isDemoMode,
+    );
+    await widget.appState.markDataChanged();
+    await _load();
   }
 
   @override
@@ -194,6 +153,69 @@ class _CustomersScreenState extends State<CustomersScreen> {
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Add Customer'),
       ),
+    );
+  }
+}
+
+class _NewCustomerDialog extends StatefulWidget {
+  const _NewCustomerDialog();
+
+  @override
+  State<_NewCustomerDialog> createState() => _NewCustomerDialogState();
+}
+
+class _NewCustomerDialogState extends State<_NewCustomerDialog> {
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _addrCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _addrCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('New Customer'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Name *'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Phone (optional)'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _addrCtrl,
+            decoration: const InputDecoration(labelText: 'Address (optional)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            phone: _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
+            address: _addrCtrl.text.trim().isEmpty ? null : _addrCtrl.text.trim(),
+          )),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

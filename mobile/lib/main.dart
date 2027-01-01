@@ -91,59 +91,62 @@ class _MainShellState extends State<MainShell> {
       _section = AppSection.shops;
     }
 
-    final keySuffix = '${shop?.id ?? 'none'}_${state.shopDataRevision}';
+    // Key screens only by shop ID so shop switching fully resets state,
+    // while data-revision updates trigger didUpdateWidget without unmounting
+    // active Scaffolds/dialogs/TextFields mid-frame.
+    final shopKey = shop?.id ?? 'none';
 
     Widget body;
     switch (_section) {
       case AppSection.home:
         body = HomeScreen(
-          key: ValueKey('home_$keySuffix'),
+          key: ValueKey('home_$shopKey'),
           appState: state,
           onNavigate: _navigate,
         );
       case AppSection.sale:
         body = CounterSaleScreen(
-          key: ValueKey('sale_$keySuffix'),
+          key: ValueKey('sale_$shopKey'),
           appState: state,
         );
       case AppSection.items:
         body = ItemsScreen(
-          key: ValueKey('items_$keySuffix'),
+          key: ValueKey('items_$shopKey'),
           appState: state,
         );
       case AppSection.orders:
         body = OrdersHistoryScreen(
-          key: ValueKey('orders_$keySuffix'),
+          key: ValueKey('orders_$shopKey'),
           appState: state,
         );
       case AppSection.purchases:
         body = PurchasesScreen(
-          key: ValueKey('purchases_$keySuffix'),
+          key: ValueKey('purchases_$shopKey'),
           appState: state,
         );
       case AppSection.audit:
         body = StockAuditScreen(
-          key: ValueKey('audit_$keySuffix'),
+          key: ValueKey('audit_$shopKey'),
           appState: state,
         );
       case AppSection.customers:
         body = CustomersScreen(
-          key: ValueKey('customers_$keySuffix'),
+          key: ValueKey('customers_$shopKey'),
           appState: state,
         );
       case AppSection.reports:
         body = ReportsScreen(
-          key: ValueKey('reports_$keySuffix'),
+          key: ValueKey('reports_$shopKey'),
           appState: state,
         );
       case AppSection.shops:
         body = ShopsScreen(
-          key: ValueKey('shops_$keySuffix'),
+          key: ValueKey('shops_$shopKey'),
           appState: state,
         );
       case AppSection.sync:
         body = SyncSettingsScreen(
-          key: ValueKey('sync_$keySuffix'),
+          key: ValueKey('sync_$shopKey'),
           appState: state,
         );
     }

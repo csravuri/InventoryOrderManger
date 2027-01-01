@@ -45,55 +45,19 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   Future<void> _recordPayment() async {
-    final amountCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final res = await showDialog<({int? amount, String notes})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Payment from ${widget.summary.customer.name}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: amountCtrl,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Amount Received (₹)',
-                prefixText: '₹',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: noteCtrl,
-              decoration: const InputDecoration(labelText: 'Notes / Method (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save Payment'),
-          ),
-        ],
+      builder: (_) => _RecordPaymentDialog(
+        customerName: widget.summary.customer.name,
       ),
     );
-    final amount = parseRupeesToPaise(amountCtrl.text);
-    final notes = noteCtrl.text.trim();
-    amountCtrl.dispose();
-    noteCtrl.dispose();
-
-    if (ok != true || amount == null || amount <= 0) return;
+    if (res == null || res.amount == null || res.amount! <= 0 || !mounted) return;
     await widget.appState.repository.postCustomerPayment(
       shopId: widget.appState.activeShop!.id,
       customerId: widget.summary.customer.id,
-      amountPaise: amount,
+      amountPaise: res.amount!,
       deviceId: widget.appState.deviceId,
-      notes: notes.isEmpty ? null : notes,
+      notes: res.notes.isEmpty ? null : res.notes,
       queue: !widget.appState.isDemoMode,
     );
     await widget.appState.markDataChanged();
@@ -207,6 +171,66 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   ),
               ],
             ),
+    );
+  }
+}
+
+class _RecordPaymentDialog extends StatefulWidget {
+  const _RecordPaymentDialog({required this.customerName});
+
+  final String customerName;
+
+  @override
+  State<_RecordPaymentDialog> createState() => _RecordPaymentDialogState();
+}
+
+class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
+  final _amountCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Payment from ${widget.customerName}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _amountCtrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Amount Received (₹)',
+              prefixText: '₹',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _noteCtrl,
+            decoration: const InputDecoration(labelText: 'Notes / Method (optional)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            amount: parseRupeesToPaise(_amountCtrl.text),
+            notes: _noteCtrl.text.trim(),
+          )),
+          child: const Text('Save Payment'),
+        ),
+      ],
     );
   }
 }
