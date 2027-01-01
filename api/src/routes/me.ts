@@ -1,0 +1,221 @@
+import { Router } from "express";
+import { z } from "zod";
+import { getPrisma, toSnakeRow, toSnakeRows } from "../lib/prisma.js";
+import { getSupabaseAdmin } from "../lib/supabase.js";
+import { requireAuth, requireShopMember, requireShopOwner } from "../middleware/auth.js";
+
+export const meRouter = Router();
+
+meRouter.use(requireAuth);
+
+const DEFAULT_UOMS = [
+  { code: "PCS", name: "Piece" },
+  { code: "DOZ", name: "Dozen" },
+  { code: "PKT", name: "Packet" },
+  { code: "BOX", name: "Box" },
+  { code: "SET", name: "Set" },
+  { code: "KG", name: "Kilogram" },
+  { code: "GM", name: "Gram" },
+  { code: "MTR", name: "Meter" },
+  { code: "ROLL", name: "Roll" },
+];
+
+meRouter.get("/v1/me", async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const memberships = await getPrisma().shopMember.findMany({
+      where: {
+        userId: user.id,
+        isActive: true,
+        shop: { isActive: true },
+      },
+      include: { shop: true },
+      orderBy: { shop: { name: "asc" } },
+    });
+
+    const shops = memberships.map((m) => ({
+      ...toSnakeRow(m.shop as unknown as Record<string, unknown>),
+      role: m.role,
+      displayName: m.displayName,
+    }));
+
+    res.json({ user, shops });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createShopSchema = z.object({
+  orgName: z.string().trim().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(100),
+  code: z.string().trim().min(1).max(16).toUpperCase(),
+  phone: z.string().trim().max(30).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  displayName: z.string().trim().max(80).optional().nullable(),
+});
+
+meRouter.post("/v1/shops", async (req, res) => {
+  const parsed = createShopSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid shop data", details: parsed.error.flatten() });
+    return;
+  }
+
+  const user = req.user!;
+  try {
+    const prisma = getPrisma();
+    const shop = await prisma.$transaction(async (tx) => {
+      const existingOrg = await tx.organization.findFirst({
+        where: { ownerUserId: user.id },
+        select: { id: true },
+      });
+
+      const orgId =
+        existingOrg?.id ??
+        (
+          await tx.organization.create({
+            data: {
+              name: parsed.data.orgName ?? `${parsed.data.name} Org`,
+              ownerUserId: user.id,
+            },
+            select: { id: true },
+          })
+        ).id;
+
+      const createdShop = await tx.shop.create({
+        data: {
+          orgId,
+          name: parsed.data.name,
+          code: parsed.data.code,
+          phone: parsed.data.phone ?? null,
+          address: parsed.data.address ?? null,
+        },
+      });
+
+      await tx.shopMember.create({
+        data: {
+          shopId: createdShop.id,
+          userId: user.id,
+          role: "owner",
+          displayName: parsed.data.displayName ?? user.email ?? "Owner",
+          email: user.email ?? null,
+        },
+      });
+
+      await tx.uom.createMany({
+        data: DEFAULT_UOMS.map((u) => ({
+          id: crypto.randomUUID(),
+          shopId: createdShop.id,
+          code: u.code,
+          name: u.name,
+          isActive: true,
+        })),
+        skipDuplicates: true,
+      });
+
+      return {
+        ...toSnakeRow(createdShop as unknown as Record<string, unknown>),
+        role: "owner",
+      };
+    });
+
+    res.status(201).json({ shop });
+  } catch (err) {
+    const prismaErr = err as { code?: string; message?: string };
+    const status = prismaErr.code === "P2002" ? 409 : 500;
+    res.status(status).json({ error: prismaErr.message ?? "Failed to create shop" });
+  }
+});
+
+meRouter.get("/v1/shops/:shopId/members", requireShopMember, async (req, res, next) => {
+  try {
+    const members = await getPrisma().shopMember.findMany({
+      where: { shopId: req.shopId! },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        displayName: true,
+        email: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    res.json({ members: toSnakeRows(members as unknown as Array<Record<string, unknown>>) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const addMemberSchema = z.object({
+  email: z.string().trim().email(),
+  role: z.enum(["owner", "worker"]).default("worker"),
+  displayName: z.string().trim().max(80).optional(),
+});
+
+meRouter.post(
+  "/v1/shops/:shopId/members",
+  requireShopMember,
+  requireShopOwner,
+  async (req, res, next) => {
+    const parsed = addMemberSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid member data", details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const supabase = getSupabaseAdmin();
+      const targetEmail = parsed.data.email.toLowerCase();
+
+      const { data: usersPage, error: listErr } = await supabase.auth.admin.listUsers({
+        page: 1,
+        perPage: 1000,
+      });
+      if (listErr) {
+        res.status(500).json({ error: listErr.message });
+        return;
+      }
+
+      const targetUser = usersPage.users.find((u) => u.email?.toLowerCase() === targetEmail);
+      if (!targetUser) {
+        res.status(404).json({
+          error: "User account not found. Ask the worker to sign up in the app first, then add their email.",
+        });
+        return;
+      }
+
+      const member = await getPrisma().shopMember.upsert({
+        where: { shopId_userId: { shopId: req.shopId!, userId: targetUser.id } },
+        update: {
+          role: parsed.data.role,
+          displayName: parsed.data.displayName ?? targetEmail,
+          email: targetEmail,
+          isActive: true,
+        },
+        create: {
+          shopId: req.shopId!,
+          userId: targetUser.id,
+          role: parsed.data.role,
+          displayName: parsed.data.displayName ?? targetEmail,
+          email: targetEmail,
+          isActive: true,
+        },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          displayName: true,
+          email: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
+
+      res.status(201).json({ member: toSnakeRow(member as unknown as Record<string, unknown>) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);

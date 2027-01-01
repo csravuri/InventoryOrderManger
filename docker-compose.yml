@@ -1,0 +1,32 @@
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: io-manager-api
+    restart: unless-stopped
+    env_file:
+      - ./api/.env
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: io-manager-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Set API_DOMAIN in root .env (e.g. myshop-api.duckdns.org or <VPS_IP>.sslip.io)
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in root .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,807 @@
+import 'package:flutter/material.dart';
+
+import '../../../core/formatters.dart';
+import '../../../data/repositories/app_state.dart';
+import '../../../data/repositories/shop_repository.dart';
+import '../../../data/services/whatsapp_service.dart';
+import '../../../domain/models/customer_models.dart';
+import '../../../domain/models/item_models.dart';
+import '../../../domain/models/shop_models.dart';
+import '../../../domain/use_cases/pricing_engine.dart';
+import '../../core/app_theme.dart';
+
+class _CartLine {
+  _CartLine({
+    required this.itemSummary,
+    required this.uom,
+    required this.conversionFactor,
+    required this.enteredQty,
+  });
+
+  final ItemSummary itemSummary;
+  Uom uom;
+  int conversionFactor;
+  int enteredQty;
+  int? manualPricePaise;
+  PriceCalculationResult calc = const PriceCalculationResult(
+    matched: false,
+    totalPaise: null,
+    lines: [],
+  );
+
+  int get baseQty => enteredQty * conversionFactor;
+  int get lineTotalPaise =>
+      manualPricePaise ?? calc.totalPaise ?? 0;
+  bool get needsManualPrice => manualPricePaise == null && !calc.matched;
+}
+
+class CounterSaleScreen extends StatefulWidget {
+  const CounterSaleScreen({super.key, required this.appState});
+
+  final AppState appState;
+
+  @override
+  State<CounterSaleScreen> createState() => _CounterSaleScreenState();
+}
+
+class _CounterSaleScreenState extends State<CounterSaleScreen> {
+  List<ItemSummary> _items = [];
+  List<Uom> _uoms = [];
+  List<CustomerSummary> _customers = [];
+  final List<_CartLine> _cart = [];
+
+  CustomerSummary? _selectedCustomer;
+  final _discountCtrl = TextEditingController(text: '0');
+  final _collectedCtrl = TextEditingController(text: '0');
+  final _cashGivenCtrl = TextEditingController();
+  bool _collectedManuallyEdited = false;
+  bool _loading = true;
+  bool _posting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant CounterSaleScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _discountCtrl.dispose();
+    _collectedCtrl.dispose();
+    _cashGivenCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final shop = widget.appState.activeShop;
+    if (shop == null) return;
+    final items = await widget.appState.repository.getItemSummaries(shop.id);
+    final uoms = await widget.appState.repository.getUoms(shop.id);
+    final customers =
+        await widget.appState.repository.getCustomerSummaries(shop.id);
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _uoms = uoms;
+      _customers = customers;
+      _loading = false;
+    });
+  }
+
+  int get _subtotalPaise => _cart.fold(0, (s, l) => s + l.lineTotalPaise);
+  int get _discountPaise => parseRupeesToPaise(_discountCtrl.text) ?? 0;
+  int get _finalTotalPaise =>
+      (_subtotalPaise - _discountPaise).clamp(0, 1 << 60);
+  int get _collectedPaise => parseRupeesToPaise(_collectedCtrl.text) ?? 0;
+
+  void _syncCollectedDefault() {
+    if (!_collectedManuallyEdited) {
+      _collectedCtrl.text = paiseToInputString(_finalTotalPaise);
+    }
+  }
+
+  void _recalcLine(_CartLine line) {
+    final uomCodeById = {for (final u in _uoms) u.id: u.code};
+    final packInputs = line.itemSummary.pricePacks
+        .map(
+          (p) => PricePackInput(
+            id: p.id,
+            label: '${p.packQty} ${uomCodeById[p.uomId] ?? ''}'.trim(),
+            baseQty: p.baseQty,
+            pricePaise: p.pricePaise,
+          ),
+        )
+        .toList();
+    line.calc = findBestPackCombination(line.baseQty, packInputs);
+  }
+
+  void _addItem(ItemSummary summary) {
+    final existingIdx =
+        _cart.indexWhere((c) => c.itemSummary.item.id == summary.item.id);
+    if (existingIdx >= 0) {
+      setState(() {
+        _cart[existingIdx].enteredQty++;
+        _recalcLine(_cart[existingIdx]);
+        _syncCollectedDefault();
+      });
+      return;
+    }
+
+    final baseUom = _uoms.firstWhere(
+      (u) => u.id == summary.item.baseUomId,
+      orElse: () => Uom(
+        id: summary.item.baseUomId,
+        shopId: summary.item.shopId,
+        code: summary.baseUomCode,
+        name: summary.baseUomCode,
+      ),
+    );
+    final line = _CartLine(
+      itemSummary: summary,
+      uom: baseUom,
+      conversionFactor: 1,
+      enteredQty: 1,
+    );
+    _recalcLine(line);
+    setState(() {
+      _cart.add(line);
+      _syncCollectedDefault();
+    });
+  }
+
+  void _openItemPicker() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        var q = '';
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final matches = _items.where((s) {
+              if (q.isEmpty) return true;
+              final lower = q.toLowerCase();
+              return s.item.name.toLowerCase().contains(lower) ||
+                  s.item.skuCode.toLowerCase().contains(lower);
+            }).toList();
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.78,
+              maxChildSize: 0.94,
+              builder: (_, ctrl) => Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        hintText: 'Search item name or SKU...',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) => setModalState(() => q = v),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: matches.isEmpty
+                        ? const Center(child: Text('No matching active items'))
+                        : ListView.builder(
+                            controller: ctrl,
+                            itemCount: matches.length,
+                            itemBuilder: (_, idx) {
+                              final s = matches[idx];
+                              final firstPack = s.pricePacks.isNotEmpty
+                                  ? '${s.pricePacks.first.baseQty} ${s.baseUomCode} = ${formatInr(s.pricePacks.first.pricePaise)}'
+                                  : 'No price pack';
+                              return ListTile(
+                                title: Text(
+                                  s.item.name,
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                                subtitle: Text('$firstPack · Stock: ${s.stockBase} ${s.baseUomCode}'),
+                                trailing: s.isNegativeStock
+                                    ? const Icon(Icons.warning_amber, color: AppTheme.danger)
+                                    : const Icon(Icons.add_circle_outline, color: AppTheme.primary),
+                                onTap: () {
+                                  _addItem(s);
+                                  Navigator.pop(ctx);
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _openCustomerPicker() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Walk-in Customer (No credit/advance)'),
+              onTap: () {
+                setState(() => _selectedCustomer = null);
+                Navigator.pop(ctx);
+              },
+            ),
+            const Divider(),
+            ..._customers.map(
+              (c) => ListTile(
+                title: Text(c.customer.name),
+                subtitle: Text(c.customer.phone ?? 'No phone'),
+                trailing: c.netBalancePaise == 0
+                    ? null
+                    : Text(
+                        c.outstandingPaise > 0
+                            ? 'Due ${formatInr(c.outstandingPaise)}'
+                            : 'Adv ${formatInr(c.advancePaise)}',
+                        style: TextStyle(
+                          color: c.outstandingPaise > 0
+                              ? AppTheme.danger
+                              : AppTheme.success,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                onTap: () {
+                  setState(() => _selectedCustomer = c);
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setManualPrice(_CartLine line) async {
+    final res = await showDialog<int?>(
+      context: context,
+      builder: (_) => _ManualPriceDialog(
+        itemName: line.itemSummary.item.name,
+        initialPaise: line.manualPricePaise,
+      ),
+    );
+    if (res == null || !mounted) return;
+    setState(() {
+      line.manualPricePaise = res == -1 ? null : res;
+      _syncCollectedDefault();
+    });
+  }
+
+  Future<void> _completeSale() async {
+    final shop = widget.appState.activeShop;
+    if (shop == null || _cart.isEmpty) return;
+
+    if (_cart.any((l) => l.needsManualPrice)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('One or more items have no exact price pack match. Enter a manual price.'),
+        ),
+      );
+      return;
+    }
+
+    if (_discountPaise > _subtotalPaise) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Discount cannot exceed subtotal.')),
+      );
+      return;
+    }
+
+    if (_selectedCustomer == null && _collectedPaise != _finalTotalPaise) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Walk-in sales must match Final Total. Pick a customer for credit or advance.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _posting = true);
+    try {
+      final draftLines = _cart
+          .map(
+            (l) => SaleDraftLineInput(
+              itemSummary: l.itemSummary,
+              uom: l.uom,
+              conversionFactor: l.conversionFactor,
+              enteredQty: l.enteredQty,
+              calculatedPaise: l.calc.totalPaise ?? l.lineTotalPaise,
+              finalLinePaise: l.lineTotalPaise,
+              isManualPrice: l.manualPricePaise != null,
+              breakdown: l.manualPricePaise != null ? const [] : l.calc.lines,
+            ),
+          )
+          .toList();
+
+      final sale = await widget.appState.repository.postSale(
+        shop: shop,
+        deviceId: widget.appState.deviceId,
+        lines: draftLines,
+        discountPaise: _discountPaise,
+        collectedPaise: _collectedPaise,
+        customer: _selectedCustomer?.customer,
+        queue: !widget.appState.isDemoMode,
+      );
+      await widget.appState.markDataChanged();
+
+      if (!mounted) return;
+      final phone = _selectedCustomer?.customer.phone;
+      setState(() {
+        _cart.clear();
+        _selectedCustomer = null;
+        _discountCtrl.text = '0';
+        _collectedCtrl.text = '0';
+        _cashGivenCtrl.clear();
+        _collectedManuallyEdited = false;
+      });
+      await _load();
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Sale Completed'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Bill: ${sale.orderNo}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text('Total: ${formatInr(sale.finalTotalPaise)}'),
+              Text('Collected: ${formatInr(sale.collectedPaise)}'),
+              if (sale.balanceDeltaPaise > 0)
+                Text('Balance Due: ${formatInr(sale.balanceDeltaPaise)}',
+                    style: const TextStyle(color: AppTheme.danger)),
+              if (sale.balanceDeltaPaise < 0)
+                Text('Advance Added: ${formatInr(-sale.balanceDeltaPaise)}',
+                    style: const TextStyle(color: AppTheme.success)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.share),
+              label: const Text('WhatsApp Bill'),
+              onPressed: () async {
+                final text = WhatsAppService.buildBillText(shop: shop, sale: sale);
+                await WhatsAppService.openWhatsAppShare(
+                  message: text,
+                  phone: phone,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _posting = false);
+    }
+  }
+
+  List<Uom> _allowedUomsFor(ItemSummary summary) {
+    final ids = <String>{
+      summary.item.baseUomId,
+      ...summary.conversions.map((c) => c.uomId),
+    };
+    return _uoms.where((u) => ids.contains(u.id)).toList();
+  }
+
+  int _factorFor(ItemSummary summary, String uomId) {
+    if (uomId == summary.item.baseUomId) return 1;
+    final conv = summary.conversions.where((c) => c.uomId == uomId);
+    return conv.isEmpty ? 1 : conv.first.factorToBase;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final cashGiven = parseRupeesToPaise(_cashGivenCtrl.text);
+    final changeToReturn =
+        cashGiven != null && cashGiven > _finalTotalPaise
+            ? cashGiven - _finalTotalPaise
+            : 0;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.person_outline),
+                  label: Text(
+                    _selectedCustomer?.customer.name ?? 'Walk-in Customer',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  onPressed: _openCustomerPicker,
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                icon: const Icon(Icons.add),
+                label: const Text('Add Item'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(120, 44),
+                ),
+                onPressed: _openItemPicker,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _cart.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.point_of_sale_outlined,
+                          size: 52, color: Colors.grey.shade400),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Tap "+ Add Item" to start a bill',
+                        style: TextStyle(color: Colors.grey.shade600),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  itemCount: _cart.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    final line = _cart[idx];
+                    final allowedUoms = _allowedUomsFor(line.itemSummary);
+                    final projectedStock =
+                        line.itemSummary.stockBase - line.baseQty;
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    line.itemSummary.item.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  formatInr(line.lineTotalPaise),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 16,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                IconButton.outlined(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.remove),
+                                  onPressed: () {
+                                    setState(() {
+                                      if (line.enteredQty <= 1) {
+                                        _cart.removeAt(idx);
+                                      } else {
+                                        line.enteredQty--;
+                                        _recalcLine(line);
+                                      }
+                                      _syncCollectedDefault();
+                                    });
+                                  },
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  child: Text(
+                                    '${line.enteredQty}',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                IconButton.outlined(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.add),
+                                  onPressed: () {
+                                    setState(() {
+                                      line.enteredQty++;
+                                      _recalcLine(line);
+                                      _syncCollectedDefault();
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 8),
+                                if (allowedUoms.length > 1)
+                                  DropdownButton<String>(
+                                    value: line.uom.id,
+                                    items: allowedUoms
+                                        .map((u) => DropdownMenuItem(
+                                              value: u.id,
+                                              child: Text(u.code),
+                                            ))
+                                        .toList(),
+                                    onChanged: (uomId) {
+                                      if (uomId == null) return;
+                                      setState(() {
+                                        line.uom = allowedUoms
+                                            .firstWhere((u) => u.id == uomId);
+                                        line.conversionFactor = _factorFor(
+                                            line.itemSummary, uomId);
+                                        _recalcLine(line);
+                                        _syncCollectedDefault();
+                                      });
+                                    },
+                                  )
+                                else
+                                  Text(line.uom.code,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => _setManualPrice(line),
+                                  child: Text(
+                                    line.manualPricePaise != null
+                                        ? 'Manual'
+                                        : 'Override',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (line.manualPricePaise == null &&
+                                line.calc.matched)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  line.calc.lines
+                                      .map((b) =>
+                                          '${b.count}× ${b.label} @ ${formatInr(b.unitPackPricePaise)} = ${formatInr(b.lineTotalPaise)}')
+                                      .join('  +  '),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                              )
+                            else if (line.needsManualPrice)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'No exact pack match — tap Override to enter price.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.danger,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            if (projectedStock < 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'Warning: local stock becomes $projectedStock ${line.itemSummary.baseUomCode}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.danger,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_cart.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _discountCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Discount ₹',
+                            isDense: true,
+                          ),
+                          onChanged: (_) => setState(_syncCollectedDefault),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _collectedCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Collected ₹',
+                            isDense: true,
+                          ),
+                          onChanged: (_) => setState(() {
+                            _collectedManuallyEdited = true;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _cashGivenCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Cash Given',
+                            isDense: true,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Total: ${formatInr(_finalTotalPaise)}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (changeToReturn > 0)
+                            Text(
+                              'Return change: ${formatInr(changeToReturn)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.success,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            )
+                          else if (_selectedCustomer != null &&
+                              _collectedPaise != _finalTotalPaise)
+                            Text(
+                              _collectedPaise < _finalTotalPaise
+                                  ? 'Due: ${formatInr(_finalTotalPaise - _collectedPaise)}'
+                                  : 'Advance: ${formatInr(_collectedPaise - _finalTotalPaise)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _collectedPaise < _finalTotalPaise
+                                    ? AppTheme.danger
+                                    : AppTheme.success,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(148, 48),
+                        ),
+                        onPressed: _posting ? null : _completeSale,
+                        child: Text(_posting ? 'Saving...' : 'Complete Sale'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ManualPriceDialog extends StatefulWidget {
+  const _ManualPriceDialog({
+    required this.itemName,
+    this.initialPaise,
+  });
+
+  final String itemName;
+  final int? initialPaise;
+
+  @override
+  State<_ManualPriceDialog> createState() => _ManualPriceDialogState();
+}
+
+class _ManualPriceDialogState extends State<_ManualPriceDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.initialPaise != null
+          ? paiseToInputString(widget.initialPaise!)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Manual price for ${widget.itemName}'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: const InputDecoration(
+          labelText: 'Total line price (₹)',
+          prefixText: '₹',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, -1),
+          child: const Text('Use Auto'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, parseRupeesToPaise(_ctrl.text)),
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
