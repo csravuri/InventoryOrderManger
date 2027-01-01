@@ -8,7 +8,7 @@ export function getSupabaseAdmin(): SupabaseClient {
     return client;
   }
   const config = getConfig();
-  client = createClient(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY, {
+  client = createClient(config.SUPABASE_URL, config.SUPABASE_SECRET_KEY, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

@@ -52,7 +52,7 @@ Start the API first (`cd api; npm run dev`), then run Flutter:
   cd d:\Applications\InventoryOrderManger\mobile
   flutter run `
     --dart-define=SUPABASE_URL=https://YOUR_DEV_REF.supabase.co `
-    --dart-define=SUPABASE_ANON_KEY=YOUR_DEV_ANON_OR_PUBLISHABLE_KEY `
+    --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_YOUR_DEV_KEY `
     --dart-define=API_BASE_URL=http://10.0.2.2:3000
   ```
 
@@ -61,7 +61,7 @@ Start the API first (`cd api; npm run dev`), then run Flutter:
   cd d:\Applications\InventoryOrderManger\mobile
   flutter run `
     --dart-define=SUPABASE_URL=https://YOUR_DEV_REF.supabase.co `
-    --dart-define=SUPABASE_ANON_KEY=YOUR_DEV_ANON_OR_PUBLISHABLE_KEY `
+    --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_YOUR_DEV_KEY `
     --dart-define=API_BASE_URL=http://192.168.0.102:3000
   ```
   Allow incoming TCP port `3000` in Windows Defender Firewall on **Private** networks if the phone cannot reach the API.
@@ -71,7 +71,7 @@ Start the API first (`cd api; npm run dev`), then run Flutter:
 cd d:\Applications\InventoryOrderManger\mobile
 flutter build apk --debug `
   --dart-define=SUPABASE_URL=https://YOUR_DEV_REF.supabase.co `
-  --dart-define=SUPABASE_ANON_KEY=YOUR_DEV_ANON_OR_PUBLISHABLE_KEY `
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_YOUR_DEV_KEY `
   --dart-define=API_BASE_URL=http://192.168.0.102:3000
 ```
 Output: `mobile\build\app\outputs\flutter-apk\app-debug.apk`
@@ -117,7 +117,7 @@ flutter test
 
 flutter build appbundle --release `
   --dart-define=SUPABASE_URL=https://YOUR_PROD_REF.supabase.co `
-  --dart-define=SUPABASE_ANON_KEY=YOUR_PROD_ANON_OR_PUBLISHABLE_KEY `
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_YOUR_PROD_KEY `
   --dart-define=API_BASE_URL=https://iomanager.ineedpg.in
 ```
 Output: `mobile\build\app\outputs\bundle\release\app-release.aab`

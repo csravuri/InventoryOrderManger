@@ -42,7 +42,7 @@ flowchart LR
 | `DATABASE_URL` | `postgresql://postgres:PASS@localhost:5432/iomanager?schema=public` | Supabase Transaction Pooler (`:6543/postgres?pgbouncer=true`) |
 | `DIRECT_URL` *(for migrations only)* | Same as `DATABASE_URL` | Supabase Session Pooler (`:5432/postgres`) |
 | `SUPABASE_URL` | Your dev Supabase project URL | Your prod Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Dev service-role key (server only!) | Prod service-role key (server only!) |
+| `SUPABASE_SECRET_KEY` | Dev `sb_secret_...` key (server only!) | Prod `sb_secret_...` key (server only!) |
 | `ALLOWED_ORIGINS` | `*` | `*` (mobile app doesn't send browser CORS origins; restrict if adding web later) |
 
 ### Flutter Android App (`--dart-define` — public values only!)
@@ -50,10 +50,10 @@ flowchart LR
 | Variable | Local (Emulator) | Local (Physical Phone) | Production |
 |---|---|---|---|
 | `SUPABASE_URL` | `https://DEV_REF.supabase.co` | `https://DEV_REF.supabase.co` | `https://PROD_REF.supabase.co` |
-| `SUPABASE_ANON_KEY` | Dev anon/publishable key | Dev anon/publishable key | Prod anon/publishable key |
+| `SUPABASE_PUBLISHABLE_KEY` | Dev `sb_publishable_...` key | Dev `sb_publishable_...` key | Prod `sb_publishable_...` key |
 | `API_BASE_URL` | `http://10.0.2.2:3000` | `http://<PC_LAN_IP>:3000` | `https://iomanager.ineedpg.in` |
 
-> **Security rule:** Never pass `SUPABASE_SERVICE_ROLE_KEY` or `DATABASE_URL` into the Flutter app or commit `.env` / keystore files to Git.
+> **Security rule:** Never pass `SUPABASE_SECRET_KEY` or `DATABASE_URL` into the Flutter app or commit `.env` / keystore files to Git.
 
 ## Current Repo Status
 
@@ -63,6 +63,6 @@ flowchart LR
   - Supabase Storage photo uploads (`supabase/storage_setup.sql` + `mobile/lib/data/services/image_service.dart`, with offline local-file fallback)
   - Flutter Android app (`mobile/`), debug-only `usesCleartextTraffic="true"`, version `2.0.0+6` (above legacy `1.5` build `5`), and optional `android/key.properties` release signing loader
 - **What you still supply (secrets / infra only):**
-  - `api/.env` (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)
+  - `api/.env` (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`)
   - Root `.env` (`API_DOMAIN`, e.g. free `myshop-api.duckdns.org` or `<VPS_IP>.sslip.io` — no paid domain required!)
   - `mobile/android/key.properties` + `.jks` upload keystore (only needed for Play Store AAB release)

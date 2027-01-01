@@ -11,7 +11,7 @@ const envSchema = z.object({
       "DATABASE_URL must start with postgres:// or postgresql://",
     ),
   SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
+  SUPABASE_SECRET_KEY: z.string().min(20),
   ALLOWED_ORIGINS: z.string().default("*"),
 });
 

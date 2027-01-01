@@ -198,7 +198,7 @@ PORT=3000
 NODE_ENV=production
 DATABASE_URL="postgresql://postgres.YOUR_REF:URL_ENCODED_DB_PASS@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
 SUPABASE_URL=https://YOUR_PROD_REF.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=YOUR_PROD_SERVICE_ROLE_KEY
+SUPABASE_SECRET_KEY=sb_secret_YOUR_PROD_KEY
 ALLOWED_ORIGINS=*
 ```
 

@@ -20,7 +20,7 @@ Item photos are stored in **Supabase Storage** (bucket **`item-images`**) — no
 ## Part A — Local Testing
 
 - **Offline Demo Mode (no Supabase needed):** Photos stay on the device as local files automatically.
-- **Connected Local Dev (against dev Supabase project):** Run the SQL setup in Part B on your dev Supabase project, then pass `--dart-define=SUPABASE_URL=...` and `--dart-define=SUPABASE_ANON_KEY=...` to `flutter run`.
+- **Connected Local Dev (against dev Supabase project):** Run the SQL setup in Part B on your dev Supabase project, then pass `--dart-define=SUPABASE_URL=...` and `--dart-define=SUPABASE_PUBLISHABLE_KEY=...` to `flutter run`.
 - **No extra env vars in `api/.env`:** The Node.js API doesn't handle image bytes or need storage keys at all.
 
 ---

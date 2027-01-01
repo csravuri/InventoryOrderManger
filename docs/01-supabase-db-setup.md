@@ -33,7 +33,7 @@ Set:
 PORT=3000
 DATABASE_URL="postgresql://postgres:YOUR_LOCAL_POSTGRES_PASSWORD@localhost:5432/iomanager?schema=public"
 SUPABASE_URL=https://YOUR_DEV_PROJECT_REF.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=YOUR_DEV_SERVICE_ROLE_KEY
+SUPABASE_SECRET_KEY=sb_secret_YOUR_DEV_KEY
 ALLOWED_ORIGINS=*
 ```
 
@@ -109,14 +109,14 @@ In Supabase Dashboard → **Authentication**:
    - **Production:** Keep "Confirm email" **enabled** and configure custom SMTP later if you exceed Supabase's default email rate limit.
 3. **Project Settings → API**: Copy:
    - `Project URL` → `SUPABASE_URL`
-   - `anon` / `publishable` key → `SUPABASE_ANON_KEY` (Flutter `--dart-define`)
-   - `service_role` / `secret` key → `SUPABASE_SERVICE_ROLE_KEY` (Oracle VPS `api/.env` **only**)
+   - `Publishable` key (`sb_publishable_...`) → `SUPABASE_PUBLISHABLE_KEY` (Flutter `--dart-define`)
+   - `Secret` key (`sb_secret_...`) → `SUPABASE_SECRET_KEY` (Oracle VPS `api/.env` **only**)
 
 ### 5. Optional Security Hardening in Supabase SQL Editor
 Prisma's schema DSL does not express PostgreSQL **Row Level Security (RLS)** or **triggers**. After pushing tables with Prisma, run the RLS and `prevent_delete_posted()` trigger sections from [`supabase/migrations/0001_init.sql`](../supabase/migrations/0001_init.sql) in the Supabase SQL Editor (skip `create table` statements if Prisma already created them).
 
 Why this matters:
-- Blocks anyone with the public `SUPABASE_ANON_KEY` from reading/modifying tables via Supabase's PostgREST API directly.
+- Blocks anyone with the public `SUPABASE_PUBLISHABLE_KEY` from reading/modifying tables via Supabase's PostgREST API directly.
 - Blocks accidental physical `DELETE` of posted sales, purchases, payments, stock movements, and ledger rows even from SQL tools.
 
 *(Then run [`supabase/storage_setup.sql`](../supabase/storage_setup.sql) for the `item-images` bucket — see [02 — Supabase Storage Item Photos](02-supabase-storage-photos.md).)*

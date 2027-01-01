@@ -103,7 +103,7 @@ class AppState extends ChangeNotifier {
   Future<void> signInWithEmail(String email, String password) async {
     if (!AppConfig.isSupabaseConfigured) {
       throw Exception(
-        'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_ANON_KEY=..., or use Offline Demo Mode.',
+        'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_PUBLISHABLE_KEY=..., or use Offline Demo Mode.',
       );
     }
     final res = await Supabase.instance.client.auth.signInWithPassword(

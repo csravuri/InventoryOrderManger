@@ -45,7 +45,7 @@ To connect your Supabase project + Render API:
 ```bash
 flutter run \
   --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=YOUR_ANON_KEY \
-  --dart-define=API_BASE_URL=https://YOUR_RENDER_SERVICE.onrender.com
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_YOUR_KEY \
+  --dart-define=API_BASE_URL=https://iomanager.ineedpg.in
 ```
-Never pass `SUPABASE_SERVICE_ROLE_KEY` to the Flutter app.
+Never pass `SUPABASE_SECRET_KEY` to the Flutter app.

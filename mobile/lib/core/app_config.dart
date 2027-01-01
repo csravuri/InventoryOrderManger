@@ -4,11 +4,12 @@ class AppConfig {
   const AppConfig._();
 
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-  static const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const supabasePublishableKey =
+      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
   static const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
   static bool get isSupabaseConfigured =>
-      supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
+      supabaseUrl.isNotEmpty && supabasePublishableKey.isNotEmpty;
 
   static bool get isApiConfigured => apiBaseUrl.isNotEmpty;
 

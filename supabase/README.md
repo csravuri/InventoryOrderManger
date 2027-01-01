@@ -6,8 +6,8 @@
 4. Collect your settings:
    - `DATABASE_URL` (Supabase **Connect -> Transaction pooler**, port `6543`) -> used by `api/` for atomic Postgres transactions.
    - `SUPABASE_URL` -> used by both `api/` and `mobile/`.
-   - `SUPABASE_ANON_KEY` (publishable key) -> used by `mobile/` only.
-   - `SUPABASE_SERVICE_ROLE_KEY` -> used by `api/` **ONLY**. Never put this key in the Flutter app or commit it to Git.
+   - `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`) -> used by `mobile/` only.
+   - `SUPABASE_SECRET_KEY` (`sb_secret_...`) -> used by `api/` **ONLY**. Never put this key in the Flutter app or commit it to Git.
 
 ## Local Plain PostgreSQL 17 (optional dev testing)
 
