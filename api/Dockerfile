@@ -12,7 +12,7 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build && npm prune --omit=dev && npx prisma generate
+RUN npm run build && npm prune --omit=dev
 
 FROM base AS runner
 ENV NODE_ENV=production
