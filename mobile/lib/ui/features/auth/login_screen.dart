@@ -238,6 +238,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextField(
                       controller: _phoneCtrl,
                       keyboardType: TextInputType.phone,
+                      textInputAction: TextInputAction.send,
                       autofillHints: const [AutofillHints.telephoneNumberNational],
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
@@ -245,6 +246,9 @@ class _LoginScreenState extends State<LoginScreen> {
                           _selectedCountry.nationalLength,
                         ),
                       ],
+                      onSubmitted: (_) {
+                        if (!_busy) _sendOtp();
+                      },
                       decoration: InputDecoration(
                         labelText: 'Mobile Number',
                         prefixText: '${_selectedCountry.dialCode}  ',
@@ -291,6 +295,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _otpCtrl,
                       autofocus: true,
                       keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
                       autofillHints: const [AutofillHints.oneTimeCode],
                       textAlign: TextAlign.center,
                       style: const TextStyle(
@@ -302,6 +307,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         FilteringTextInputFormatter.digitsOnly,
                         LengthLimitingTextInputFormatter(6),
                       ],
+                      onSubmitted: (_) {
+                        if (!_busy) _verifyOtp();
+                      },
                       decoration: const InputDecoration(
                         labelText: '6-Digit OTP',
                         hintText: '000000',
