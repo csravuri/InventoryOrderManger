@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../data/services/image_service.dart';
@@ -59,6 +60,7 @@ class ItemFormScreen extends StatefulWidget {
 }
 
 class _ItemFormScreenState extends State<ItemFormScreen> {
+  final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _skuCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
@@ -72,6 +74,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   File? _pendingPhoto;
   final List<_ConvDraft> _convs = [];
   final List<_PackDraft> _packs = [];
+  _PackDraft? _primaryPack;
   bool _loading = true;
   bool _saving = false;
   late String _itemId;
@@ -93,6 +96,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     }
     for (final p in _packs) {
       p.dispose();
+    }
+    if (_primaryPack != null && !_packs.contains(_primaryPack)) {
+      _primaryPack!.dispose();
     }
     super.dispose();
   }
@@ -124,13 +130,23 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
         );
       }
       for (final p in existing.pricePacks) {
-        _packs.add(
-          _PackDraft(
-            id: p.id,
-            uomId: p.uomId,
-            packQty: p.packQty.toString(),
-            priceRupees: paiseToInputString(p.pricePaise),
-          ),
+        final draft = _PackDraft(
+          id: p.id,
+          uomId: p.uomId,
+          packQty: p.packQty.toString(),
+          priceRupees: paiseToInputString(p.pricePaise),
+        );
+        _packs.add(draft);
+        if (_primaryPack == null && p.uomId == _baseUomId && p.packQty == 1) {
+          _primaryPack = draft;
+        }
+      }
+      if (_primaryPack == null && _baseUomId != null) {
+        _primaryPack = _PackDraft(
+          id: _uuid.v4(),
+          uomId: _baseUomId!,
+          packQty: '1',
+          priceRupees: '',
         );
       }
     } else {
@@ -139,9 +155,13 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           await widget.appState.repository.generateNextSkuCode(shop.id);
       _baseUomId = uoms.firstWhere((u) => u.code == 'PCS', orElse: () => uoms.first).id;
       _stockCtrl.text = '0';
-      _packs.add(
-        _PackDraft(id: _uuid.v4(), uomId: _baseUomId!, packQty: '1', priceRupees: ''),
+      _primaryPack = _PackDraft(
+        id: _uuid.v4(),
+        uomId: _baseUomId!,
+        packQty: '1',
+        priceRupees: '',
       );
+      _packs.add(_primaryPack!);
     }
 
     if (!mounted) return;
@@ -167,7 +187,14 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     return int.tryParse(match.first.factorCtrl.text.trim()) ?? 1;
   }
 
+  String get _baseUomCode {
+    if (_baseUomId == null || _uoms.isEmpty) return 'unit';
+    final match = _uoms.where((u) => u.id == _baseUomId);
+    return match.isEmpty ? 'unit' : match.first.code;
+  }
+
   Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     final shop = widget.appState.activeShop!;
     final name = _nameCtrl.text.trim();
     final sku = _skuCtrl.text.trim().toUpperCase();
@@ -176,6 +203,13 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
         const SnackBar(content: Text('Item name, SKU code, and base UOM are required.')),
       );
       return;
+    }
+
+    final allPacks = List<_PackDraft>.from(_packs);
+    if (_primaryPack != null &&
+        !allPacks.contains(_primaryPack) &&
+        _primaryPack!.priceCtrl.text.trim().isNotEmpty) {
+      allPacks.insert(0, _primaryPack!);
     }
 
     final conversions = <ItemUomConversion>[];
@@ -199,7 +233,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     }
 
     final packs = <PricePack>[];
-    for (final p in _packs) {
+    for (final p in allPacks) {
       final qty = int.tryParse(p.qtyCtrl.text.trim());
       final pricePaise = parseRupeesToPaise(p.priceCtrl.text);
       if (qty == null || qty <= 0 || pricePaise == null) {
@@ -273,13 +307,19 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
+    final primaryPackRequired =
+        !isEdit || (_primaryPack != null && _packs.contains(_primaryPack));
+    final extraPacks = _packs.where((p) => !identical(p, _primaryPack)).toList();
+
     return Scaffold(
       appBar: AppBar(title: Text(isEdit ? 'Edit Item' : 'New Item')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
+          : Form(
+              key: _formKey,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
                 Center(
                   child: GestureDetector(
                     onTap: () {
@@ -357,17 +397,70 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                TextField(
+                TextFormField(
                   controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Item Name *'),
+                  autofocus: !isEdit,
+                  maxLength: AppLimits.itemNameMax,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Item Name *',
+                    hintText: 'e.g. Parle-G Biscuit',
+                    counterText: '',
+                  ),
+                  validator: (v) {
+                    if ((v?.trim() ?? '').isEmpty) {
+                      return 'Item name is required.';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 12),
+                if (_primaryPack != null) ...[
+                  TextFormField(
+                    controller: _primaryPack!.priceCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: primaryPackRequired
+                          ? 'Selling Price per 1 $_baseUomCode (₹) *'
+                          : 'Selling Price per 1 $_baseUomCode (₹) (optional)',
+                      prefixText: '₹',
+                      hintText: 'e.g. 20',
+                    ),
+                    validator: (v) {
+                      final raw = v?.trim() ?? '';
+                      if (raw.isEmpty) {
+                        return primaryPackRequired
+                            ? 'Selling price is required.'
+                            : null;
+                      }
+                      if (parseRupeesToPaise(raw) == null) {
+                        return 'Enter a valid selling price.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
+                      child: TextFormField(
                         controller: _skuCtrl,
-                        decoration: const InputDecoration(labelText: 'SKU Code *'),
+                        maxLength: AppLimits.skuCodeMax,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'SKU Code *',
+                          counterText: '',
+                        ),
+                        validator: (v) {
+                          if ((v?.trim() ?? '').isEmpty) {
+                            return 'SKU code is required.';
+                          }
+                          return null;
+                        },
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -381,7 +474,12 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                                   child: Text('${u.code} (${u.name})'),
                                 ))
                             .toList(),
-                        onChanged: (v) => setState(() => _baseUomId = v),
+                        onChanged: (v) => setState(() {
+                          _baseUomId = v;
+                          if (v != null && _primaryPack != null) {
+                            _primaryPack!.uomId = v;
+                          }
+                        }),
                       ),
                     ),
                   ],
@@ -481,7 +579,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                 Row(
                   children: [
                     const Text(
-                      'Price Packs (Cheapest Combo)',
+                      'Extra Pack Prices (Optional)',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                     const Spacer(),
@@ -504,13 +602,11 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ],
                 ),
                 const Text(
-                  'Example: 1 PCS = ₹17, 3 PCS = ₹50, 5 PCS = ₹80. Include a 1-unit pack for exact matching.',
+                  'Example: 3 PCS = ₹50, 5 PCS = ₹80. Billing automatically picks the cheapest pack combo.',
                   style: TextStyle(fontSize: 12, color: Colors.black54),
                 ),
                 const SizedBox(height: 10),
-                ..._packs.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final p = entry.value;
+                ...extraPacks.map((p) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
@@ -554,7 +650,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: AppTheme.danger),
                           onPressed: () => setState(() {
-                            _packs.removeAt(idx).dispose();
+                            _packs.remove(p);
+                            p.dispose();
                           }),
                         ),
                       ],
@@ -566,7 +663,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   onPressed: _saving ? null : _save,
                   child: Text(_saving ? 'Saving...' : 'Save Item'),
                 ),
-              ],
+                ],
+              ),
             ),
     );
   }

@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/app_constants.dart';
 import '../../../core/country_codes.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_input_field.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.appState});
@@ -18,9 +20,10 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _phoneFormKey = GlobalKey<FormState>();
   final _phoneCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
-  final CountryOption _selectedCountry = CountryOption.india;
+  final CountryOption _selectedCountry = defaultCountry;
 
   bool _otpSent = false;
   String? _e164Phone;
@@ -39,7 +42,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _startResendTimer() {
     _resendTimer?.cancel();
-    setState(() => _resendSeconds = 30);
+    setState(() => _resendSeconds = AppLimits.otpResendSeconds);
     _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
@@ -96,7 +99,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Locked to India (+91) for now. More countries coming soon.',
+                      AppStrings.moreCountriesNote,
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
                   ),
@@ -110,14 +113,13 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _sendOtp() async {
-    final normalized = normalizePhoneToE164(
-      _phoneCtrl.text,
-      country: _selectedCountry,
-    );
-    if (normalized == null) {
-      setState(() => _error = 'Enter a valid 10-digit Indian mobile number.');
+    if (!_otpSent && !(_phoneFormKey.currentState?.validate() ?? false)) {
       return;
     }
+    final normalized = _otpSent
+        ? _e164Phone
+        : normalizePhoneToE164(_phoneCtrl.text, country: _selectedCountry);
+    if (normalized == null) return;
 
     setState(() {
       _busy = true;
@@ -143,8 +145,8 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _verifyOtp() async {
     final phone = _e164Phone;
     final otp = _otpCtrl.text.trim();
-    if (phone == null || otp.length != 6) {
-      setState(() => _error = 'Enter the 6-digit OTP sent to your mobile.');
+    if (phone == null || otp.length != AppLimits.otpLength) {
+      setState(() => _error = 'Enter the ${AppLimits.otpLength}-digit OTP sent to your mobile.');
       return;
     }
 
@@ -203,55 +205,36 @@ class _LoginScreenState extends State<LoginScreen> {
                         border: Border.all(color: Colors.amber.shade300),
                       ),
                       child: const Text(
-                        'Supabase keys are not passed in this build yet. You can try the Offline Demo Shop right away (2 pre-loaded shops).',
+                        AppStrings.demoBannerMessage,
                         style: TextStyle(fontSize: 13),
                       ),
                     ),
-                  if (!_otpSent) ...[
-                    InkWell(
-                      onTap: _busy ? null : _showCountrySelector,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Country',
-                          suffixIcon: Icon(Icons.lock_outline, size: 18),
-                        ),
-                        child: Row(
-                          children: [
-                            Text(
-                              _selectedCountry.flag,
-                              style: const TextStyle(fontSize: 20),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${_selectedCountry.name} (${_selectedCountry.dialCode})',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
+                  if (!_otpSent)
+                    Form(
+                      key: _phoneFormKey,
+                      child: Column(
+                        children: [
+                          LockedCountryField(
+                            country: _selectedCountry,
+                            onTap: _busy ? null : _showCountrySelector,
+                          ),
+                          const SizedBox(height: 12),
+                          PhoneInputField(
+                            controller: _phoneCtrl,
+                            country: _selectedCountry,
+                            labelText: 'Mobile Number',
+                            required: true,
+                            autofocus: true,
+                            textInputAction: TextInputAction.send,
+                            autofillHints: const [AutofillHints.telephoneNumberNational],
+                            onFieldSubmitted: (_) {
+                              if (!_busy) _sendOtp();
+                            },
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _phoneCtrl,
-                      keyboardType: TextInputType.phone,
-                      autofillHints: const [AutofillHints.telephoneNumberNational],
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(
-                          _selectedCountry.nationalLength,
-                        ),
-                      ],
-                      decoration: InputDecoration(
-                        labelText: 'Mobile Number',
-                        prefixText: '${_selectedCountry.dialCode}  ',
-                        hintText: '9876543210',
-                      ),
-                    ),
-                  ] else ...[
+                    )
+                  else ...[
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -291,6 +274,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _otpCtrl,
                       autofocus: true,
                       keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
                       autofillHints: const [AutofillHints.oneTimeCode],
                       textAlign: TextAlign.center,
                       style: const TextStyle(
@@ -300,11 +284,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
+                        LengthLimitingTextInputFormatter(AppLimits.otpLength),
                       ],
-                      decoration: const InputDecoration(
-                        labelText: '6-Digit OTP',
-                        hintText: '000000',
+                      onSubmitted: (_) {
+                        if (!_busy) _verifyOtp();
+                      },
+                      decoration: InputDecoration(
+                        labelText: '${AppLimits.otpLength}-Digit OTP',
+                        hintText: '0' * AppLimits.otpLength,
                       ),
                     ),
                   ],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/app_config.dart';
+import 'core/app_constants.dart';
 import 'data/repositories/app_state.dart';
 import 'data/repositories/shop_repository.dart';
 import 'data/services/local_db.dart';
@@ -78,6 +79,12 @@ class _MainShellState extends State<MainShell> {
   AppSection _section = AppSection.home;
 
   void _navigate(AppSection section) {
+    if (widget.appState.activeShop == null && section.requiresShop) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.createShopFirstHint)),
+      );
+      return;
+    }
     setState(() => _section = section);
   }
 
@@ -85,11 +92,8 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final state = widget.appState;
     final shop = state.activeShop;
-
-    // Force user to create/select a shop when authenticated with zero shops.
-    if (shop == null && _section != AppSection.shops && _section != AppSection.sync) {
-      _section = AppSection.shops;
-    }
+    final effectiveSection =
+        (shop == null && _section.requiresShop) ? AppSection.home : _section;
 
     // Key screens only by shop ID so shop switching fully resets state,
     // while data-revision updates trigger didUpdateWidget without unmounting
@@ -97,7 +101,7 @@ class _MainShellState extends State<MainShell> {
     final shopKey = shop?.id ?? 'none';
 
     Widget body;
-    switch (_section) {
+    switch (effectiveSection) {
       case AppSection.home:
         body = HomeScreen(
           key: ValueKey('home_$shopKey'),
@@ -157,7 +161,7 @@ class _MainShellState extends State<MainShell> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _section.label,
+              effectiveSection.label,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
             ),
             if (shop != null)
@@ -190,7 +194,7 @@ class _MainShellState extends State<MainShell> {
       ),
       drawer: AppDrawer(
         appState: state,
-        current: _section,
+        current: effectiveSection,
         onSelect: _navigate,
       ),
       body: body,

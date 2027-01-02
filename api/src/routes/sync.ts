@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
+import { FIELD_LIMITS } from "../domain/constants.js";
 import { getPrisma, toSnakeRows } from "../lib/prisma.js";
 import { requireAuth, requireShopMember } from "../middleware/auth.js";
 
@@ -28,8 +29,8 @@ const syncEventSchema = z.object({
 });
 
 const pushBodySchema = z.object({
-  deviceId: z.string().trim().min(1).max(120),
-  events: z.array(syncEventSchema).max(200),
+  deviceId: z.string().trim().min(1).max(FIELD_LIMITS.deviceIdMax),
+  events: z.array(syncEventSchema).max(FIELD_LIMITS.syncPushBatchMax),
 });
 
 syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, res) => {
@@ -182,18 +183,18 @@ interface ApplyEventContext {
 
 const uomSchema = z.object({
   id: uuid,
-  code: z.string().trim().min(1).max(16).toUpperCase(),
-  name: z.string().trim().min(1).max(60),
+  code: z.string().trim().min(1).max(FIELD_LIMITS.codeMax).toUpperCase(),
+  name: z.string().trim().min(1).max(FIELD_LIMITS.shortNameMax),
   isActive: z.boolean().default(true),
 });
 
 const itemSchema = z.object({
   id: uuid,
-  skuCode: z.string().trim().min(1).max(40),
-  name: z.string().trim().min(1).max(150),
-  description: z.string().max(500).nullable().optional(),
+  skuCode: z.string().trim().min(1).max(FIELD_LIMITS.skuCodeMax),
+  name: z.string().trim().min(1).max(FIELD_LIMITS.itemNameMax),
+  description: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   baseUomId: uuid,
-  imagePath: z.string().max(500).nullable().optional(),
+  imagePath: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   isActive: z.boolean().default(true),
 });
 
@@ -217,19 +218,19 @@ const pricePackSchema = z.object({
 
 const customerSchema = z.object({
   id: uuid,
-  name: z.string().trim().min(1).max(120),
-  phone: z.string().trim().max(30).nullable().optional(),
-  address: z.string().max(300).nullable().optional(),
-  notes: z.string().max(500).nullable().optional(),
+  name: z.string().trim().min(1).max(FIELD_LIMITS.nameMax),
+  phone: z.string().trim().max(FIELD_LIMITS.phoneMax).nullable().optional(),
+  address: z.string().max(FIELD_LIMITS.addressMax).nullable().optional(),
+  notes: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   isActive: z.boolean().default(true),
 });
 
 const purchasePostSchema = z.object({
   id: uuid,
-  purchaseNo: z.string().trim().min(1).max(60),
-  supplierName: z.string().max(120).nullable().optional(),
-  supplierRef: z.string().max(120).nullable().optional(),
-  notes: z.string().max(500).nullable().optional(),
+  purchaseNo: z.string().trim().min(1).max(FIELD_LIMITS.shortNameMax),
+  supplierName: z.string().max(FIELD_LIMITS.nameMax).nullable().optional(),
+  supplierRef: z.string().max(FIELD_LIMITS.nameMax).nullable().optional(),
+  notes: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   purchaseTime: z.string().datetime(),
   lines: z
     .array(
@@ -252,14 +253,14 @@ const purchasePostSchema = z.object({
 
 const salePostSchema = z.object({
   id: uuid,
-  orderNo: z.string().trim().min(1).max(60),
+  orderNo: z.string().trim().min(1).max(FIELD_LIMITS.shortNameMax),
   customerId: uuid.nullable().optional(),
-  customerNameSnapshot: z.string().max(120).nullable().optional(),
+  customerNameSnapshot: z.string().max(FIELD_LIMITS.nameMax).nullable().optional(),
   subtotalPaise: z.number().int().nonnegative(),
   discountPaise: z.number().int().nonnegative().default(0),
   finalTotalPaise: z.number().int().nonnegative(),
   collectedPaise: z.number().int().nonnegative().default(0),
-  notes: z.string().max(500).nullable().optional(),
+  notes: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   saleTime: z.string().datetime(),
   dueLedgerId: uuid.nullable().optional(),
   paymentLedgerId: uuid.nullable().optional(),
@@ -291,8 +292,8 @@ const paymentPostSchema = z.object({
   ledgerId: uuid,
   customerId: uuid,
   amountPaise: z.number().int().positive(),
-  method: z.string().max(40).nullable().optional(),
-  notes: z.string().max(500).nullable().optional(),
+  method: z.string().max(FIELD_LIMITS.paymentMethodMax).nullable().optional(),
+  notes: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   paymentTime: z.string().datetime(),
 });
 
@@ -303,14 +304,14 @@ const stockAuditPostSchema = z.object({
   systemQtyBase: z.number().int(),
   countedQtyBase: z.number().int(),
   diffQtyBase: z.number().int(),
-  reason: z.string().max(300).nullable().optional(),
+  reason: z.string().max(FIELD_LIMITS.reasonMax).nullable().optional(),
   auditTime: z.string().datetime(),
 });
 
 const txReverseSchema = z.object({
   txType: z.enum(["sale", "purchase", "payment"]),
   txId: uuid,
-  reason: z.string().max(300).optional(),
+  reason: z.string().max(FIELD_LIMITS.reasonMax).optional(),
   reversalTime: z.string().datetime(),
 });
 
@@ -348,12 +349,31 @@ async function applyEvent(
   switch (eventType) {
     case "UOM_UPSERT": {
       const d = uomSchema.parse(payload);
-      const existing = await tx.uom.findUnique({ where: { id: d.id }, select: { shopId: true } });
-      assertShopMatch(existing?.shopId, shopId, "UOM");
-      await tx.uom.upsert({
+      const existingById = await tx.uom.findUnique({
         where: { id: d.id },
-        create: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
-        update: { code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+        select: { shopId: true },
+      });
+      assertShopMatch(existingById?.shopId, shopId, "UOM");
+      if (existingById) {
+        await tx.uom.update({
+          where: { id: d.id },
+          data: { code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+        });
+        return { id: d.id };
+      }
+      const existingByCode = await tx.uom.findUnique({
+        where: { shopId_code: { shopId, code: d.code } },
+        select: { id: true },
+      });
+      if (existingByCode) {
+        await tx.uom.update({
+          where: { id: existingByCode.id },
+          data: { name: d.name, isActive: d.isActive, updatedAt: now },
+        });
+        return { id: existingByCode.id };
+      }
+      await tx.uom.create({
+        data: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
       });
       return { id: d.id };
     }

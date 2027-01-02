@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/app_config.dart';
+import '../../core/app_constants.dart';
 import '../../core/country_codes.dart';
 import '../../domain/models/shop_models.dart';
 import '../services/api_client.dart';
@@ -38,13 +39,14 @@ class AppState extends ChangeNotifier {
   int shopDataRevision = 0;
 
   StreamSubscription<List<ConnectivityResult>>? _connSub;
+  Timer? _autoSyncTimer;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    var savedDevice = prefs.getString('device_id');
+    var savedDevice = prefs.getString(AppPrefsKeys.deviceId);
     if (savedDevice == null || savedDevice.isEmpty) {
       savedDevice = const Uuid().v4();
-      await prefs.setString('device_id', savedDevice);
+      await prefs.setString(AppPrefsKeys.deviceId, savedDevice);
     }
     deviceId = savedDevice;
 
@@ -55,10 +57,13 @@ class AppState extends ChangeNotifier {
       if (nowOnline != isOnline) {
         isOnline = nowOnline;
         notifyListeners();
+        if (nowOnline && pendingSyncCount > 0) {
+          _scheduleAutoSync();
+        }
       }
     });
 
-    final demoSaved = prefs.getBool('demo_mode') ?? false;
+    final demoSaved = prefs.getBool(AppPrefsKeys.demoMode) ?? false;
     if (demoSaved) {
       await _activateDemo(prefs);
     } else if (AppConfig.isSupabaseConfigured) {
@@ -75,17 +80,21 @@ class AppState extends ChangeNotifier {
 
     initialized = true;
     notifyListeners();
+    if (pendingSyncCount > 0 || (activeShop != null && lastSyncTime == null)) {
+      _scheduleAutoSync(force: true);
+    }
   }
 
   @override
   void dispose() {
+    _autoSyncTimer?.cancel();
     _connSub?.cancel();
     super.dispose();
   }
 
   Future<void> enterDemoMode() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', true);
+    await prefs.setBool(AppPrefsKeys.demoMode, true);
     await _activateDemo(prefs);
     notifyListeners();
   }
@@ -93,9 +102,9 @@ class AppState extends ChangeNotifier {
   Future<void> _activateDemo(SharedPreferences prefs) async {
     isDemoMode = true;
     isAuthenticated = true;
-    userPhone = 'Demo Mode (+91)';
+    userPhone = '${AppStrings.demoModeLabel} (${defaultCountry.dialCode})';
     shops = await repository.seedOfflineDemoShops();
-    final savedShopId = prefs.getString('active_shop_id');
+    final savedShopId = prefs.getString(AppPrefsKeys.activeShopId);
     activeShop = shops.firstWhere(
       (s) => s.id == savedShopId,
       orElse: () => shops.first,
@@ -107,9 +116,7 @@ class AppState extends ChangeNotifier {
   /// Sends an SMS OTP via Supabase Auth. Creates the user automatically if new.
   Future<void> sendPhoneOtp(String e164Phone) async {
     if (!AppConfig.isSupabaseConfigured) {
-      throw Exception(
-        'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_PUBLISHABLE_KEY=..., or use Offline Demo Mode.',
-      );
+      throw Exception(AppStrings.missingAuthConfigError);
     }
     await Supabase.instance.client.auth.signInWithOtp(
       phone: e164Phone,
@@ -123,7 +130,7 @@ class AppState extends ChangeNotifier {
     required String otp,
   }) async {
     if (!AppConfig.isSupabaseConfigured) {
-      throw Exception('Supabase keys are not configured yet.');
+      throw Exception(AppStrings.missingAuthConfigError);
     }
     final res = await Supabase.instance.client.auth.verifyOTP(
       type: OtpType.sms,
@@ -134,7 +141,7 @@ class AppState extends ChangeNotifier {
       throw Exception('Invalid or expired OTP. Please try again.');
     }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', false);
+    await prefs.setBool(AppPrefsKeys.demoMode, false);
     isDemoMode = false;
     isAuthenticated = true;
     final rawPhone = res.user?.phone ?? e164Phone;
@@ -144,41 +151,55 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _loadShopsFromCacheAndServer(SharedPreferences prefs) async {
-    shops = await repository.getShops();
+    // Always purge demo shops before loading a real user's shops.
+    await repository.clearDemoData();
+    final savedShopId = prefs.getString(AppPrefsKeys.activeShopId);
+    if (ShopRepository.isDemoShopId(savedShopId)) {
+      await prefs.remove(AppPrefsKeys.activeShopId);
+    }
+
+    shops = await repository.getShops(includeDemo: false);
     if (isOnline && AppConfig.isApiConfigured) {
       try {
         final remoteShops = await apiClient.fetchMyShops();
-        await repository.saveShops(remoteShops);
+        await repository.syncCachedShopList(remoteShops);
         shops = remoteShops;
       } catch (e) {
         lastSyncMessage = 'Using cached shops ($e)';
       }
     }
     if (shops.isNotEmpty) {
-      final savedShopId = prefs.getString('active_shop_id');
-      activeShop = shops.firstWhere(
-        (s) => s.id == savedShopId,
-        orElse: () => shops.first,
-      );
-      await repository.seedDefaultUomsIfEmpty(
-        activeShop!.id,
-        queue: !isDemoMode,
-      );
-      await _refreshShopSyncMeta();
+      await _selectActiveShop(prefs);
     } else {
       activeShop = null;
     }
     shopDataRevision++;
   }
 
+  Future<void> _selectActiveShop(SharedPreferences prefs) async {
+    final currentSavedId = prefs.getString(AppPrefsKeys.activeShopId);
+    activeShop = shops.firstWhere(
+      (s) => s.id == currentSavedId,
+      orElse: () => shops.first,
+    );
+    await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
+    if (isDemoMode || !AppConfig.isApiConfigured) {
+      await repository.seedDefaultUomsIfEmpty(activeShop!.id, queue: false);
+    }
+    await _refreshShopSyncMeta();
+  }
+
   Future<void> switchShop(Shop shop) async {
     if (activeShop?.id == shop.id) return;
     activeShop = shop;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('active_shop_id', shop.id);
+    await prefs.setString(AppPrefsKeys.activeShopId, shop.id);
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
+    if (pendingSyncCount > 0 || lastSyncTime == null) {
+      _scheduleAutoSync(force: true);
+    }
   }
 
   Future<Shop> createShop({
@@ -200,24 +221,127 @@ class AppState extends ChangeNotifier {
       await repository.saveShops([created]);
       await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
     } else {
-      created = await apiClient.createShop(
+      final res = await apiClient.createShop(
         name: name.trim(),
         code: code.trim().toUpperCase(),
         phone: phone?.trim(),
         address: address?.trim(),
       );
+      created = res.shop;
       await repository.saveShops([created]);
-      await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
+      if (res.uoms.isNotEmpty) {
+        await repository.saveUoms(res.uoms);
+      } else if (isOnline) {
+        // Older API builds don't return default UOMs from POST /v1/shops;
+        // pull them immediately so local items never get random mismatched IDs.
+        try {
+          await repository.syncShop(
+            apiClient: apiClient,
+            shopId: created.id,
+            deviceId: deviceId,
+          );
+        } catch (e) {
+          lastSyncMessage = 'Shop created; pull UOMs failed: $e';
+        }
+      }
     }
-    shops = await repository.getShops();
+    shops = await repository.getShops(includeDemo: isDemoMode);
     await switchShop(created);
     return created;
+  }
+
+  Future<Shop> updateShop({
+    required Shop shop,
+    required String name,
+    String? phone,
+    String? address,
+  }) async {
+    final trimmedName = name.trim();
+    final cleanPhone =
+        (phone == null || phone.trim().isEmpty) ? null : phone.trim();
+    final cleanAddress =
+        (address == null || address.trim().isEmpty) ? null : address.trim();
+
+    Shop updated;
+    if (isDemoMode || !AppConfig.isApiConfigured) {
+      updated = Shop(
+        id: shop.id,
+        orgId: shop.orgId,
+        name: trimmedName,
+        code: shop.code,
+        role: shop.role,
+        currencyCode: shop.currencyCode,
+        phone: cleanPhone,
+        address: cleanAddress,
+        isActive: shop.isActive,
+      );
+    } else {
+      updated = await apiClient.updateShop(
+        shopId: shop.id,
+        name: trimmedName,
+        phone: cleanPhone,
+        address: cleanAddress,
+      );
+    }
+    await repository.saveShops([updated]);
+    shops = await repository.getShops(includeDemo: isDemoMode);
+    if (activeShop?.id == updated.id) {
+      activeShop = updated;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteShop(String shopId) async {
+    if (!isDemoMode && AppConfig.isApiConfigured) {
+      await apiClient.deleteShop(shopId);
+    }
+    await repository.deleteLocalShops([shopId]);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppPrefsKeys.lastSyncFor(shopId));
+    shops = await repository.getShops(includeDemo: isDemoMode);
+    if (activeShop?.id == shopId) {
+      if (shops.isNotEmpty) {
+        activeShop = shops.first;
+        await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
+        await _refreshShopSyncMeta();
+      } else {
+        activeShop = null;
+        await prefs.remove(AppPrefsKeys.activeShopId);
+        pendingSyncCount = 0;
+        lastSyncTime = null;
+      }
+      shopDataRevision++;
+    }
+    notifyListeners();
   }
 
   Future<void> markDataChanged() async {
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
+    if (pendingSyncCount > 0 || (activeShop != null && lastSyncTime == null)) {
+      _scheduleAutoSync(force: true);
+    }
+  }
+
+  void _scheduleAutoSync({bool force = false}) {
+    if (!isAuthenticated ||
+        isDemoMode ||
+        !isOnline ||
+        !AppConfig.isApiConfigured ||
+        activeShop == null) {
+      return;
+    }
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(AppTimeouts.autoSyncDebounce, () {
+      if (!isSyncing &&
+          (force || pendingSyncCount > 0) &&
+          isOnline &&
+          !isDemoMode) {
+        unawaited(syncNow());
+      }
+    });
   }
 
   Future<void> _refreshShopSyncMeta() async {
@@ -229,19 +353,18 @@ class AppState extends ChangeNotifier {
     }
     pendingSyncCount = await repository.getPendingSyncCount(shop.id);
     final prefs = await SharedPreferences.getInstance();
-    lastSyncTime = prefs.getString('last_sync_${shop.id}');
+    lastSyncTime = prefs.getString(AppPrefsKeys.lastSyncFor(shop.id));
   }
 
   Future<void> syncNow() async {
-    final shop = activeShop;
-    if (shop == null || isSyncing) return;
+    if (isSyncing) return;
     if (isDemoMode) {
       lastSyncMessage = 'Offline Demo Mode — data stays on this phone.';
       notifyListeners();
       return;
     }
     if (!AppConfig.isApiConfigured) {
-      lastSyncMessage = 'Set API_BASE_URL to enable cloud sync.';
+      lastSyncMessage = AppStrings.missingApiUrlError;
       notifyListeners();
       return;
     }
@@ -254,13 +377,28 @@ class AppState extends ChangeNotifier {
     isSyncing = true;
     notifyListeners();
     try {
-      lastSyncMessage = await repository.syncShop(
-        apiClient: apiClient,
-        shopId: shop.id,
-        deviceId: deviceId,
-      );
-      await _refreshShopSyncMeta();
-      shopDataRevision++;
+      final shop = activeShop;
+      if (shop == null) {
+        final prefs = await SharedPreferences.getInstance();
+        final remoteShops = await apiClient.fetchMyShops();
+        await repository.syncCachedShopList(remoteShops);
+        shops = remoteShops;
+        if (shops.isNotEmpty) {
+          await _selectActiveShop(prefs);
+          lastSyncMessage = 'Loaded ${shops.length} shop(s).';
+        } else {
+          lastSyncMessage = 'No shops found for your account yet.';
+        }
+        shopDataRevision++;
+      } else {
+        lastSyncMessage = await repository.syncShop(
+          apiClient: apiClient,
+          shopId: shop.id,
+          deviceId: deviceId,
+        );
+        await _refreshShopSyncMeta();
+        shopDataRevision++;
+      }
     } catch (e) {
       lastSyncMessage = 'Sync failed: $e';
     } finally {
@@ -270,10 +408,15 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _autoSyncTimer?.cancel();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', false);
+    await prefs.setBool(AppPrefsKeys.demoMode, false);
     if (AppConfig.isSupabaseConfigured && !isDemoMode) {
       await Supabase.instance.client.auth.signOut();
+    }
+    await repository.clearDemoData();
+    if (ShopRepository.isDemoShopId(prefs.getString(AppPrefsKeys.activeShopId))) {
+      await prefs.remove(AppPrefsKeys.activeShopId);
     }
     isDemoMode = false;
     isAuthenticated = false;

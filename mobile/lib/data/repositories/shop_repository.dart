@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/app_constants.dart';
 import '../../core/formatters.dart';
 import '../../domain/models/customer_models.dart';
 import '../../domain/models/item_models.dart';
@@ -79,6 +80,12 @@ class SyncQueueItem {
 class ShopRepository {
   ShopRepository({required this.localDb});
 
+  static const demoShopAId = '11111111-1111-4111-8111-111111111101';
+  static const demoShopBId = '11111111-1111-4111-8111-111111111102';
+  static const demoShopIds = <String>{demoShopAId, demoShopBId};
+
+  static bool isDemoShopId(String? id) => id != null && demoShopIds.contains(id);
+
   final LocalDb localDb;
 
   Future<void> saveShops(List<Shop> shops) async {
@@ -94,10 +101,74 @@ class ShopRepository {
     await batch.commit(noResult: true);
   }
 
-  Future<List<Shop>> getShops() async {
+  Future<List<Shop>> getShops({bool includeDemo = false}) async {
     final db = await localDb.db;
     final rows = await db.query('shops', where: 'is_active = 1', orderBy: 'name');
-    return rows.map(Shop.fromMap).toList();
+    final all = rows.map(Shop.fromMap).toList();
+    if (includeDemo) return all;
+    return all.where((s) => !demoShopIds.contains(s.id)).toList();
+  }
+
+  /// Removes all seeded demo shops and their associated local rows so a real
+  /// signed-in user never sees demo data.
+  Future<void> clearDemoData() => deleteLocalShops(demoShopIds.toList());
+
+  /// Deletes cached local data for the given shop IDs (e.g. after soft-delete).
+  Future<void> deleteLocalShops(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final db = await localDb.db;
+    final placeholders = List.filled(ids.length, '?').join(',');
+    const shopTables = [
+      'sync_queue',
+      'stock_audits',
+      'customer_ledger',
+      'payments',
+      'sale_lines',
+      'sales',
+      'purchase_lines',
+      'purchases',
+      'stock_movements',
+      'sku_stock',
+      'customers',
+      'item_price_packs',
+      'item_uom_conversions',
+      'items',
+      'uoms',
+    ];
+    await db.transaction((tx) async {
+      for (final table in shopTables) {
+        await tx.delete(table, where: 'shop_id IN ($placeholders)', whereArgs: ids);
+      }
+      await tx.delete('shops', where: 'id IN ($placeholders)', whereArgs: ids);
+    });
+  }
+
+  /// Replaces cached real shops with the server's authoritative list while
+  /// keeping any local shop that still has unsynced events in `sync_queue`.
+  Future<void> syncCachedShopList(List<Shop> remoteShops) async {
+    final db = await localDb.db;
+    final remoteIds = remoteShops.map((s) => s.id).toSet();
+    await db.transaction((tx) async {
+      for (final s in remoteShops) {
+        await tx.insert(
+          'shops',
+          s.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      final existing = await tx.query('shops', columns: ['id']);
+      for (final row in existing) {
+        final id = row['id'] as String;
+        if (demoShopIds.contains(id) || remoteIds.contains(id)) continue;
+        final pending = await tx.rawQuery(
+          "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status != 'synced'",
+          [id],
+        );
+        if (((pending.first['cnt'] as int?) ?? 0) == 0) {
+          await tx.delete('shops', where: 'id = ?', whereArgs: [id]);
+        }
+      }
+    });
   }
 
   Future<void> _enqueue(
@@ -173,6 +244,168 @@ class ShopRepository {
       await upsertUom(
         Uom(id: _uuid.v4(), shopId: shopId, code: code, name: name),
         queue: queue,
+      );
+    }
+  }
+
+  Future<void> saveUoms(List<Uom> uoms) async {
+    if (uoms.isEmpty) return;
+    final db = await localDb.db;
+    final byShop = <String, List<Map<String, dynamic>>>{};
+    for (final u in uoms) {
+      byShop.putIfAbsent(u.shopId, () => []).add({
+        'id': u.id,
+        'shop_id': u.shopId,
+        'code': u.code,
+        'name': u.name,
+        'is_active': u.isActive ? 1 : 0,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    await db.transaction((tx) async {
+      for (final entry in byShop.entries) {
+        await _reconcileUomsFromServer(tx, entry.key, entry.value);
+      }
+    });
+  }
+
+  /// Aligns local UOM IDs with canonical server UOM IDs matched by (shop_id, code).
+  /// Also remaps any local items, packs, lines, and queued sync payloads that
+  /// previously referenced a locally generated random UOM UUID.
+  Future<void> _reconcileUomsFromServer(
+    DatabaseExecutor tx,
+    String shopId,
+    List<dynamic> serverUoms,
+  ) async {
+    if (serverUoms.isEmpty) return;
+
+    final serverIdByCode = <String, String>{};
+    for (final raw in serverUoms) {
+      final r = raw as Map<String, dynamic>;
+      final code = (r['code'] as String?)?.toUpperCase();
+      final id = r['id'] as String?;
+      if (code != null && id != null) {
+        serverIdByCode[code] = id;
+      }
+    }
+
+    final localRows = await tx.query(
+      'uoms',
+      where: 'shop_id = ?',
+      whereArgs: [shopId],
+    );
+    final remap = <String, String>{};
+    for (final row in localRows) {
+      final localId = row['id'] as String;
+      final code = (row['code'] as String).toUpperCase();
+      final serverId = serverIdByCode[code];
+      if (serverId != null && serverId != localId) {
+        remap[localId] = serverId;
+      }
+    }
+
+    if (remap.isNotEmpty) {
+      for (final entry in remap.entries) {
+        final oldId = entry.key;
+        final newId = entry.value;
+        await tx.update(
+          'items',
+          {'base_uom_id': newId},
+          where: 'shop_id = ? AND base_uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'item_uom_conversions',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'item_price_packs',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'purchase_lines',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'sale_lines',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.delete(
+          'uoms',
+          where: 'id = ?',
+          whereArgs: [oldId],
+        );
+      }
+
+      final queuedRows = await tx.query(
+        'sync_queue',
+        where: "shop_id = ? AND status != 'synced'",
+        whereArgs: [shopId],
+      );
+      for (final q in queuedRows) {
+        final eventId = q['event_id'] as String;
+        final eventType = q['event_type'] as String;
+        var payloadJson = q['payload_json'] as String;
+
+        if (eventType == 'UOM_UPSERT') {
+          final decoded = jsonDecode(payloadJson) as Map<String, dynamic>;
+          final code = (decoded['code'] as String?)?.toUpperCase();
+          if (code != null && serverIdByCode.containsKey(code)) {
+            await tx.update(
+              'sync_queue',
+              {'status': 'synced', 'last_error': null},
+              where: 'event_id = ?',
+              whereArgs: [eventId],
+            );
+            continue;
+          }
+        }
+
+        var changed = false;
+        for (final entry in remap.entries) {
+          if (payloadJson.contains(entry.key)) {
+            payloadJson = payloadJson.replaceAll(entry.key, entry.value);
+            changed = true;
+          }
+        }
+        if (changed) {
+          await tx.update(
+            'sync_queue',
+            {
+              'payload_json': payloadJson,
+              'status': 'pending',
+              'last_error': null,
+            },
+            where: 'event_id = ?',
+            whereArgs: [eventId],
+          );
+        }
+      }
+    }
+
+    for (final raw in serverUoms) {
+      final r = raw as Map<String, dynamic>;
+      final isActiveVal = r['is_active'];
+      final isActiveInt = isActiveVal is bool ? (isActiveVal ? 1 : 0) : (isActiveVal as int? ?? 1);
+      await tx.insert(
+        'uoms',
+        {
+          'id': r['id'],
+          'shop_id': r['shop_id'],
+          'code': r['code'],
+          'name': r['name'],
+          'is_active': isActiveInt,
+          'updated_at': r['updated_at'],
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
       );
     }
   }
@@ -590,9 +823,15 @@ class ShopRepository {
     required int discountPaise,
     required int collectedPaise,
     Customer? customer,
+    String? customerNameOverride,
     String? notes,
     bool queue = true,
   }) async {
+    final trimmedOverride = customerNameOverride?.trim();
+    final customerNameSnapshot = customer?.name ??
+        ((trimmedOverride != null && trimmedOverride.isNotEmpty)
+            ? trimmedOverride
+            : null);
     final db = await localDb.db;
     final saleId = _uuid.v4();
     final nowDt = DateTime.now().toUtc();
@@ -627,7 +866,7 @@ class ShopRepository {
         'shop_id': shop.id,
         'order_no': orderNo,
         'customer_id': customer?.id,
-        'customer_name_snapshot': customer?.name,
+        'customer_name_snapshot': customerNameSnapshot,
         'subtotal_paise': subtotalPaise,
         'discount_paise': discountPaise,
         'final_total_paise': finalTotalPaise,
@@ -754,7 +993,7 @@ class ShopRepository {
           'id': saleId,
           'orderNo': orderNo,
           'customerId': customer?.id,
-          'customerNameSnapshot': customer?.name,
+          'customerNameSnapshot': customerNameSnapshot,
           'subtotalPaise': subtotalPaise,
           'discountPaise': discountPaise,
           'finalTotalPaise': finalTotalPaise,
@@ -773,7 +1012,7 @@ class ShopRepository {
       shopId: shop.id,
       orderNo: orderNo,
       customerId: customer?.id,
-      customerNameSnapshot: customer?.name,
+      customerNameSnapshot: customerNameSnapshot,
       subtotalPaise: subtotalPaise,
       discountPaise: discountPaise,
       finalTotalPaise: finalTotalPaise,
@@ -1179,40 +1418,65 @@ class ShopRepository {
   // ---------------------------------------------------------------------------
   // Reports (computed locally so offline always works!)
   // ---------------------------------------------------------------------------
+  static bool isTimestampInRange(
+    String? iso, {
+    required DateTime fromUtc,
+    required DateTime toUtc,
+  }) {
+    if (iso == null || iso.isEmpty) return false;
+    final parsed = DateTime.tryParse(iso)?.toUtc();
+    if (parsed == null) return false;
+    return !parsed.isBefore(fromUtc) && parsed.isBefore(toUtc);
+  }
+
   Future<ReportSummary> getReportSummary({
     required String shopId,
     required DateTime from,
     required DateTime to,
   }) async {
     final db = await localDb.db;
-    final fromIso = from.toUtc().toIso8601String();
-    final toIso = to.toUtc().toIso8601String();
+    final fromUtc = from.toUtc();
+    final toUtc = to.toUtc();
 
-    final sales = await db.query(
+    final allSales = await db.query(
       'sales',
-      where: "shop_id = ? AND status = 'completed' AND sale_time >= ? AND sale_time <= ?",
-      whereArgs: [shopId, fromIso, toIso],
+      where: "shop_id = ? AND status = 'completed'",
+      whereArgs: [shopId],
+    );
+    final sales = allSales.where(
+      (s) => isTimestampInRange(
+        s['sale_time'] as String?,
+        fromUtc: fromUtc,
+        toUtc: toUtc,
+      ),
     );
     var gross = 0;
     var discount = 0;
     var net = 0;
     var saleCollected = 0;
+    var salesCount = 0;
     for (final s in sales) {
+      salesCount++;
       gross += s['subtotal_paise'] as int;
       discount += s['discount_paise'] as int;
       net += s['final_total_paise'] as int;
       saleCollected += s['collected_paise'] as int;
     }
 
-    final payments = await db.query(
+    final allPayments = await db.query(
       'payments',
-      where: "shop_id = ? AND status = 'posted' AND payment_time >= ? AND payment_time <= ?",
-      whereArgs: [shopId, fromIso, toIso],
+      where: "shop_id = ? AND status = 'posted'",
+      whereArgs: [shopId],
     );
-    final standaloneCollected = payments.fold<int>(
-      0,
-      (sum, p) => sum + (p['amount_paise'] as int),
-    );
+    final standaloneCollected = allPayments
+        .where(
+          (p) => isTimestampInRange(
+            p['payment_time'] as String?,
+            fromUtc: fromUtc,
+            toUtc: toUtc,
+          ),
+        )
+        .fold<int>(0, (sum, p) => sum + (p['amount_paise'] as int));
 
     final customers = await getCustomerSummaries(shopId);
     final totalOutstanding =
@@ -1232,7 +1496,7 @@ class ShopRepository {
     }
 
     return ReportSummary(
-      salesCount: sales.length,
+      salesCount: salesCount,
       grossSalesPaise: gross,
       discountPaise: discount,
       netSalesPaise: net,
@@ -1287,6 +1551,30 @@ class ShopRepository {
   }) async {
     final db = await localDb.db;
     final prefs = await SharedPreferences.getInstance();
+    final lastKey = AppPrefsKeys.lastSyncFor(shopId);
+    final sinceIso = prefs.getString(lastKey);
+
+    // 0. Reconcile server UOM IDs before pushing so items/packs/sales never
+    //    fail foreign-key checks against locally generated random UOM UUIDs.
+    final dupUoms = await db.rawQuery(
+      'SELECT code FROM uoms WHERE shop_id = ? GROUP BY code HAVING COUNT(*) > 1',
+      [shopId],
+    );
+    final errEvents = await db.rawQuery(
+      "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status = 'error'",
+      [shopId],
+    );
+    final hasErrorEvents = ((errEvents.first['cnt'] as int?) ?? 0) > 0;
+    if (sinceIso == null || dupUoms.isNotEmpty || hasErrorEvents) {
+      final prePull = await apiClient.pullChanges(shopId: shopId);
+      final preData = prePull['data'] as Map<String, dynamic>? ?? {};
+      final preUoms = preData['uoms'] as List<dynamic>? ?? [];
+      if (preUoms.isNotEmpty) {
+        await db.transaction((tx) async {
+          await _reconcileUomsFromServer(tx, shopId, preUoms);
+        });
+      }
+    }
 
     // 1. Push pending events in order.
     final pendingRows = await db.query(
@@ -1299,6 +1587,7 @@ class ShopRepository {
 
     var appliedCount = 0;
     var errorCount = 0;
+    String? firstError;
 
     if (pendingRows.isNotEmpty) {
       final events = pendingRows
@@ -1331,17 +1620,17 @@ class ShopRepository {
           );
         } else {
           errorCount++;
+          final errMsg = (r['error'] as String?) ?? 'Unknown error';
+          firstError ??= errMsg;
           await db.rawUpdate(
             "UPDATE sync_queue SET status = 'error', retry_count = retry_count + 1, last_error = ? WHERE event_id = ?",
-            [r['error'] ?? 'Unknown error', eventId],
+            [errMsg, eventId],
           );
         }
       }
     }
 
     // 2. Pull latest server changes incrementally.
-    final lastKey = 'last_sync_$shopId';
-    final sinceIso = prefs.getString(lastKey);
     final pullResp = await apiClient.pullChanges(shopId: shopId, sinceIso: sinceIso);
     final data = pullResp['data'] as Map<String, dynamic>? ?? {};
     final serverTime = pullResp['serverTime'] as String?;
@@ -1361,14 +1650,11 @@ class ShopRepository {
         }
       }
 
-      await upsertRows('uoms', data['uoms'] as List<dynamic>? ?? [], (r) => {
-            'id': r['id'],
-            'shop_id': r['shop_id'],
-            'code': r['code'],
-            'name': r['name'],
-            'is_active': (r['is_active'] as bool? ?? true) ? 1 : 0,
-            'updated_at': r['updated_at'],
-          });
+      await _reconcileUomsFromServer(
+        tx,
+        shopId,
+        data['uoms'] as List<dynamic>? ?? [],
+      );
       await upsertRows('items', data['items'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
@@ -1555,7 +1841,7 @@ class ShopRepository {
     }
 
     return errorCount > 0
-        ? 'Synced $appliedCount event(s), $errorCount failed (will retry).'
+        ? 'Synced $appliedCount, $errorCount failed${firstError != null ? ': $firstError' : '.'}'
         : 'Synced $appliedCount event(s).';
   }
 
@@ -1564,7 +1850,7 @@ class ShopRepository {
   // ---------------------------------------------------------------------------
   Future<List<Shop>> seedOfflineDemoShops() async {
     const shopA = Shop(
-      id: '11111111-1111-4111-8111-111111111101',
+      id: demoShopAId,
       name: 'Main Shop (Demo)',
       code: 'MAIN',
       role: 'owner',
@@ -1572,16 +1858,16 @@ class ShopRepository {
       address: 'Market Road',
     );
     const shopB = Shop(
-      id: '11111111-1111-4111-8111-111111111102',
+      id: demoShopBId,
       name: 'Branch 2 (Demo)',
       code: 'BR2',
       role: 'worker',
       address: 'Station Road',
     );
 
-    final existing = await getShops();
+    final existing = await getShops(includeDemo: true);
     if (existing.any((s) => s.id == shopA.id)) {
-      return existing.where((s) => s.id == shopA.id || s.id == shopB.id).toList();
+      return existing.where((s) => demoShopIds.contains(s.id)).toList();
     }
 
     await saveShops([shopA, shopB]);

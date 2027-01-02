@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/app_config.dart';
+import '../../core/app_constants.dart';
 import '../../domain/models/shop_models.dart';
 
 class ApiException implements Exception {
@@ -22,6 +23,16 @@ class ApiClient {
   final http.Client _client;
 
   String get _base => AppConfig.normalizedApiBaseUrl;
+
+  Uri _uri(String path, [Map<String, String>? queryParameters]) {
+    if (!AppConfig.isApiConfigured) {
+      throw ApiException(0, AppStrings.missingApiUrlError);
+    }
+    final parsed = Uri.parse('$_base$path');
+    return queryParameters != null
+        ? parsed.replace(queryParameters: queryParameters)
+        : parsed;
+  }
 
   Map<String, String> _headers() {
     final token = accessTokenProvider();
@@ -50,14 +61,14 @@ class ApiClient {
 
   Future<List<Shop>> fetchMyShops() async {
     final res = await _client
-        .get(Uri.parse('$_base/v1/me'), headers: _headers())
-        .timeout(const Duration(seconds: 65));
+        .get(_uri('/v1/me'), headers: _headers())
+        .timeout(AppTimeouts.authApi);
     final body = await _handle(res);
     final raw = (body['shops'] as List<dynamic>? ?? []);
     return raw.map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<Shop> createShop({
+  Future<({Shop shop, List<Uom> uoms})> createShop({
     required String name,
     required String code,
     String? orgName,
@@ -66,7 +77,7 @@ class ApiClient {
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops'),
+          _uri('/v1/shops'),
           headers: _headers(),
           body: jsonEncode({
             'name': name,
@@ -76,18 +87,55 @@ class ApiClient {
             if (address != null && address.isNotEmpty) 'address': address,
           }),
         )
-        .timeout(const Duration(seconds: 65));
+        .timeout(AppTimeouts.authApi);
+    final body = await _handle(res);
+    final rawUoms = (body['uoms'] as List<dynamic>? ?? []);
+    return (
+      shop: Shop.fromJson(body['shop'] as Map<String, dynamic>),
+      uoms: rawUoms
+          .map((e) => Uom.fromMap(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  Future<Shop> updateShop({
+    required String shopId,
+    required String name,
+    String? phone,
+    String? address,
+  }) async {
+    final res = await _client
+        .patch(
+          _uri('/v1/shops/$shopId'),
+          headers: _headers(),
+          body: jsonEncode({
+            'name': name,
+            'phone': phone,
+            'address': address,
+          }),
+        )
+        .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     return Shop.fromJson(body['shop'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteShop(String shopId) async {
+    final res = await _client
+        .delete(
+          _uri('/v1/shops/$shopId'),
+          headers: _headers(),
+        )
+        .timeout(AppTimeouts.shortApi);
+    await _handle(res);
   }
 
   Future<List<ShopMember>> fetchMembers(String shopId) async {
     final res = await _client
         .get(
-          Uri.parse('$_base/v1/shops/$shopId/members'),
+          _uri('/v1/shops/$shopId/members'),
           headers: _headers(),
         )
-        .timeout(const Duration(seconds: 45));
+        .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     final raw = (body['members'] as List<dynamic>? ?? []);
     return raw
@@ -98,23 +146,34 @@ class ApiClient {
   Future<ShopMember> addMember({
     required String shopId,
     required String phone,
-    required String role,
     String? displayName,
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops/$shopId/members'),
+          _uri('/v1/shops/$shopId/members'),
           headers: _headers(),
           body: jsonEncode({
             'phone': phone,
-            'role': role,
             if (displayName != null && displayName.isNotEmpty)
               'displayName': displayName,
           }),
         )
-        .timeout(const Duration(seconds: 45));
+        .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     return ShopMember.fromJson(body['member'] as Map<String, dynamic>);
+  }
+
+  Future<void> removeMember({
+    required String shopId,
+    required String memberId,
+  }) async {
+    final res = await _client
+        .delete(
+          _uri('/v1/shops/$shopId/members/$memberId'),
+          headers: _headers(),
+        )
+        .timeout(AppTimeouts.shortApi);
+    await _handle(res);
   }
 
   Future<Map<String, dynamic>> pushEvents({
@@ -124,14 +183,14 @@ class ApiClient {
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops/$shopId/sync/push'),
+          _uri('/v1/shops/$shopId/sync/push'),
           headers: _headers(),
           body: jsonEncode({
             'deviceId': deviceId,
             'events': events,
           }),
         )
-        .timeout(const Duration(seconds: 75));
+        .timeout(AppTimeouts.syncApi);
     return _handle(res);
   }
 
@@ -139,12 +198,13 @@ class ApiClient {
     required String shopId,
     String? sinceIso,
   }) async {
-    final uri = Uri.parse('$_base/v1/shops/$shopId/sync/pull').replace(
-      queryParameters: sinceIso != null ? {'since': sinceIso} : null,
+    final uri = _uri(
+      '/v1/shops/$shopId/sync/pull',
+      sinceIso != null ? {'since': sinceIso} : null,
     );
     final res = await _client
         .get(uri, headers: _headers())
-        .timeout(const Duration(seconds: 75));
+        .timeout(AppTimeouts.syncApi);
     return _handle(res);
   }
 }

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/app_constants.dart';
+import '../../../core/country_codes.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/customer_models.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_input_field.dart';
 import 'customer_detail_screen.dart';
 
 class CustomersScreen extends StatefulWidget {
@@ -165,6 +168,7 @@ class _NewCustomerDialog extends StatefulWidget {
 }
 
 class _NewCustomerDialogState extends State<_NewCustomerDialog> {
+  final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _addrCtrl = TextEditingController();
@@ -177,30 +181,55 @@ class _NewCustomerDialogState extends State<_NewCustomerDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final rawPhone = _phoneCtrl.text.trim();
+    Navigator.pop(context, (
+      name: _nameCtrl.text.trim(),
+      phone: rawPhone.isEmpty ? null : normalizePhoneToE164(rawPhone),
+      address: _addrCtrl.text.trim().isEmpty ? null : _addrCtrl.text.trim(),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('New Customer'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nameCtrl,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Name *'),
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nameCtrl,
+                autofocus: true,
+                maxLength: AppLimits.customerNameMax,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Customer Name *',
+                  counterText: '',
+                ),
+                validator: (v) =>
+                    (v?.trim().isEmpty ?? true) ? 'Customer name is required.' : null,
+              ),
+              const SizedBox(height: 10),
+              PhoneInputField(controller: _phoneCtrl),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _addrCtrl,
+                maxLength: AppLimits.addressMax,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                decoration: const InputDecoration(
+                  labelText: 'Address (optional)',
+                  counterText: '',
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _phoneCtrl,
-            keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(labelText: 'Phone (optional)'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _addrCtrl,
-            decoration: const InputDecoration(labelText: 'Address (optional)'),
-          ),
-        ],
+        ),
       ),
       actions: [
         TextButton(
@@ -208,11 +237,7 @@ class _NewCustomerDialogState extends State<_NewCustomerDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (
-            name: _nameCtrl.text.trim(),
-            phone: _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
-            address: _addrCtrl.text.trim().isEmpty ? null : _addrCtrl.text.trim(),
-          )),
+          onPressed: _submit,
           child: const Text('Save'),
         ),
       ],

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/customer_models.dart';
@@ -185,6 +186,7 @@ class _RecordPaymentDialog extends StatefulWidget {
 }
 
 class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
+  final _formKey = GlobalKey<FormState>();
   final _amountCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
 
@@ -195,28 +197,54 @@ class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    Navigator.pop(context, (
+      amount: parseRupeesToPaise(_amountCtrl.text),
+      notes: _noteCtrl.text.trim(),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text('Payment from ${widget.customerName}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _amountCtrl,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Amount Received (₹)',
-              prefixText: '₹',
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _amountCtrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Amount Received (₹) *',
+                prefixText: '₹',
+              ),
+              validator: (v) {
+                final paise = parseRupeesToPaise(v ?? '');
+                if (paise == null || paise <= 0) {
+                  return 'Enter an amount greater than ₹0.';
+                }
+                return null;
+              },
             ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _noteCtrl,
-            decoration: const InputDecoration(labelText: 'Notes / Method (optional)'),
-          ),
-        ],
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _noteCtrl,
+              maxLength: AppLimits.notesMax,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                labelText: 'Notes / Method (optional)',
+                counterText: '',
+              ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -224,10 +252,7 @@ class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (
-            amount: parseRupeesToPaise(_amountCtrl.text),
-            notes: _noteCtrl.text.trim(),
-          )),
+          onPressed: _submit,
           child: const Text('Save Payment'),
         ),
       ],
