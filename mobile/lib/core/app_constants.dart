@@ -18,6 +18,7 @@ class AppLimits {
   static const shopNameMin = 2;
   static const shopNameMax = 100;
   static const shopCodeMax = 16;
+  static const displayNameMax = 80;
   static const customerNameMax = 120;
   static const addressMax = 300;
   static const notesMax = 500;
@@ -41,6 +42,10 @@ class AppStrings {
   const AppStrings._();
 
   static const demoModeLabel = 'Demo Mode';
+  static const appTagline =
+      'Track stock, pack prices, fast counter sales, and customer dues — even offline.';
+  static const createShopFirstHint =
+      'Create a shop to unlock sales, items, stock, and reports.';
   static const missingApiUrlError =
       'API_BASE_URL is missing or invalid. Pass --dart-define=API_BASE_URL=https://YOUR_API_HOST';
   static const moreCountriesNote =

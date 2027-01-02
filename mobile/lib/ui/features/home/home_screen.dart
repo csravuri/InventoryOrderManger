@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/transaction_models.dart';
@@ -57,6 +58,86 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final shop = widget.appState.activeShop;
+    if (shop == null) {
+      return RefreshIndicator(
+        onRefresh: () => widget.appState.syncNow(),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 28),
+            Center(
+              child: Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.storefront_rounded,
+                  size: 38,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Welcome to IO Manager',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              AppStrings.appTagline,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+            ),
+            const SizedBox(height: 24),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Create your first shop',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'You need a shop before adding items, recording stock, or billing customers.',
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.add_business_outlined),
+                      label: const Text('Create First Shop'),
+                      onPressed: () => widget.onNavigate(AppSection.shops),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      icon: widget.appState.isSyncing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh),
+                      label: const Text('Check for Existing Shops'),
+                      onPressed: widget.appState.isSyncing
+                          ? null
+                          : () => widget.appState.syncNow(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final summary = _today;
 
     return RefreshIndicator(
@@ -67,43 +148,41 @@ class _HomeScreenState extends State<HomeScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (shop != null) ...[
-            Card(
-              color: AppTheme.primary.withValues(alpha: 0.08),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    const Icon(Icons.storefront, color: AppTheme.primary, size: 28),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            shop.name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                            ),
+          Card(
+            color: AppTheme.primary.withValues(alpha: 0.08),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  const Icon(Icons.storefront, color: AppTheme.primary, size: 28),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          shop.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
                           ),
-                          Text(
-                            '$_itemCount active items · ${shop.role.toUpperCase()}',
-                            style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
-                          ),
-                        ],
-                      ),
+                        ),
+                        Text(
+                          '$_itemCount active items · ${shop.role.toUpperCase()}',
+                          style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                        ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: () => Scaffold.of(context).openDrawer(),
-                      child: const Text('Switch'),
-                    ),
-                  ],
-                ),
+                  ),
+                  TextButton(
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                    child: const Text('Switch'),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-          ],
+          ),
+          const SizedBox(height: 16),
           const Text(
             "Today's Snapshot",
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),

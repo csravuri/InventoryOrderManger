@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_constants.dart';
 import '../../data/repositories/app_state.dart';
 import 'app_theme.dart';
 
 enum AppSection {
-  home('Home', Icons.home_outlined),
+  home('Home', Icons.home_outlined, requiresShop: false),
   sale('Counter Sale', Icons.point_of_sale_outlined),
   items('Items & Prices', Icons.inventory_2_outlined),
   orders('Orders / History', Icons.receipt_long_outlined),
@@ -12,12 +13,13 @@ enum AppSection {
   audit('Stock Audit', Icons.fact_check_outlined),
   customers('Customers & Ledger', Icons.people_outline),
   reports('Reports', Icons.bar_chart_outlined),
-  shops('Shops & Users', Icons.storefront_outlined),
-  sync('Sync & Settings', Icons.sync_outlined);
+  shops('Shops & Users', Icons.storefront_outlined, requiresShop: false),
+  sync('Sync & Settings', Icons.sync_outlined, requiresShop: false);
 
-  const AppSection(this.label, this.icon);
+  const AppSection(this.label, this.icon, {this.requiresShop = true});
   final String label;
   final IconData icon;
+  final bool requiresShop;
 }
 
 class AppDrawer extends StatelessWidget {
@@ -48,6 +50,14 @@ class AppDrawer extends StatelessWidget {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
+              if (appState.shops.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'No shops yet. Create your first shop to get started.',
+                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                  ),
+                ),
               ...appState.shops.map((shop) {
                 final selected = shop.id == appState.activeShop?.id;
                 return ListTile(
@@ -88,7 +98,11 @@ class AppDrawer extends StatelessWidget {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.add_business_outlined),
-                  label: const Text('Manage / Create Shops'),
+                  label: Text(
+                    appState.shops.isEmpty
+                        ? 'Create First Shop'
+                        : 'Manage / Create Shops',
+                  ),
                   onPressed: () {
                     Navigator.pop(ctx);
                     Navigator.pop(context);
@@ -184,7 +198,7 @@ class AppDrawer extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                shop?.name ?? 'Select Shop',
+                                shop?.name ?? 'No Shop Yet',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
@@ -195,7 +209,7 @@ class AppDrawer extends StatelessWidget {
                               Text(
                                 shop != null
                                     ? '${shop.code} · ${shop.role.toUpperCase()} · Tap to switch'
-                                    : 'No shop selected',
+                                    : 'Tap to create your first shop',
                                 style: const TextStyle(
                                   color: Colors.white70,
                                   fontSize: 11,
@@ -215,36 +229,55 @@ class AppDrawer extends StatelessWidget {
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              children: AppSection.values.map((section) {
-                final selected = section == current;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                  child: ListTile(
-                    dense: true,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    selected: selected,
-                    selectedTileColor: AppTheme.primary.withValues(alpha: 0.1),
-                    leading: Icon(
-                      section.icon,
-                      color: selected ? AppTheme.primary : Colors.black87,
-                    ),
-                    title: Text(
-                      section.label,
+              children: [
+                if (shop == null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text(
+                      AppStrings.createShopFirstHint,
                       style: TextStyle(
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected ? AppTheme.primary : Colors.black87,
+                        fontSize: 12,
+                        color: Colors.grey.shade700,
                       ),
                     ),
-                    onTap: () {
-                      Navigator.pop(context);
-                      onSelect(section);
-                    },
                   ),
-                );
-              }).toList(),
+                ...AppSection.values.map((section) {
+                  final selected = section == current;
+                  final locked = shop == null && section.requiresShop;
+                  final itemColor = locked
+                      ? Colors.grey.shade400
+                      : (selected ? AppTheme.primary : Colors.black87);
+                  return Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                    child: ListTile(
+                      dense: true,
+                      enabled: !locked,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      selected: selected,
+                      selectedTileColor:
+                          AppTheme.primary.withValues(alpha: 0.1),
+                      leading: Icon(section.icon, color: itemColor),
+                      title: Text(
+                        section.label,
+                        style: TextStyle(
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: itemColor,
+                        ),
+                      ),
+                      onTap: locked
+                          ? null
+                          : () {
+                              Navigator.pop(context);
+                              onSelect(section);
+                            },
+                    ),
+                  );
+                }),
+              ],
             ),
           ),
           const Divider(height: 1),

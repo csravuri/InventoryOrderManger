@@ -21,6 +21,8 @@ class ShopsScreen extends StatefulWidget {
 class _ShopsScreenState extends State<ShopsScreen> {
   List<ShopMember> _members = [];
   String? _memberError;
+  bool _loadingMembers = false;
+  String? _lastLoadedShopId;
 
   @override
   void initState() {
@@ -34,28 +36,49 @@ class _ShopsScreenState extends State<ShopsScreen> {
     _loadMembers();
   }
 
-  Future<void> _loadMembers() async {
+  Future<void> _loadMembers({bool force = false}) async {
     final shop = widget.appState.activeShop;
     if (shop == null ||
         widget.appState.isDemoMode ||
         !AppConfig.isApiConfigured ||
         !widget.appState.isOnline) {
-      setState(() {
-        _members = [];
-        _memberError = null;
-      });
+      if (_members.isNotEmpty ||
+          _memberError != null ||
+          _loadingMembers ||
+          _lastLoadedShopId != null) {
+        setState(() {
+          _members = [];
+          _memberError = null;
+          _loadingMembers = false;
+          _lastLoadedShopId = null;
+        });
+      }
       return;
     }
+    if (!force &&
+        _lastLoadedShopId == shop.id &&
+        (_loadingMembers || _members.isNotEmpty || _memberError != null)) {
+      return;
+    }
+    setState(() {
+      _loadingMembers = true;
+      _memberError = null;
+      _lastLoadedShopId = shop.id;
+    });
     try {
       final list = await widget.appState.apiClient.fetchMembers(shop.id);
       if (!mounted) return;
       setState(() {
         _members = list;
         _memberError = null;
+        _loadingMembers = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _memberError = e.toString());
+      setState(() {
+        _memberError = e.toString();
+        _loadingMembers = false;
+      });
     }
   }
 
@@ -73,7 +96,7 @@ class _ShopsScreenState extends State<ShopsScreen> {
         phone: res.phone,
         address: res.address,
       );
-      await _loadMembers();
+      await _loadMembers(force: true);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -99,7 +122,7 @@ class _ShopsScreenState extends State<ShopsScreen> {
         role: res.role,
         displayName: res.displayName,
       );
-      await _loadMembers();
+      await _loadMembers(force: true);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -131,6 +154,16 @@ class _ShopsScreenState extends State<ShopsScreen> {
           ],
         ),
         const SizedBox(height: 10),
+        if (widget.appState.shops.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                'No shops yet. Tap "New Shop" to create your first shop.',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              ),
+            ),
+          ),
         ...widget.appState.shops.map((shop) {
           final isCurrent = shop.id == active?.id;
           return Padding(
@@ -175,16 +208,36 @@ class _ShopsScreenState extends State<ShopsScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        if (widget.appState.isDemoMode)
+        if (active == null)
           Text(
-            'Demo mode uses local sample shops. Sign in with Supabase + Render API to manage real worker accounts.',
+            'Create or select a shop to view and manage members.',
+            style: TextStyle(color: Colors.grey.shade600),
+          )
+        else if (widget.appState.isDemoMode)
+          Text(
+            'Demo mode uses local sample shops. Sign in with your mobile number to manage real members.',
             style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+          )
+        else if (!AppConfig.isApiConfigured)
+          Text(
+            AppStrings.missingApiUrlError,
+            style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+          )
+        else if (!widget.appState.isOnline)
+          Text(
+            'Connect online to view shop members.',
+            style: TextStyle(color: Colors.grey.shade600),
+          )
+        else if (_loadingMembers)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Center(child: CircularProgressIndicator()),
           )
         else if (_memberError != null)
           Text(_memberError!, style: const TextStyle(color: AppTheme.danger))
         else if (_members.isEmpty)
           Text(
-            'Connect online to view shop members.',
+            'No members found for this shop yet.',
             style: TextStyle(color: Colors.grey.shade600),
           )
         else
@@ -377,7 +430,7 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _nameCtrl,
-                maxLength: 80,
+                maxLength: AppLimits.displayNameMax,
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (_) => _submit(),
                 decoration: const InputDecoration(
