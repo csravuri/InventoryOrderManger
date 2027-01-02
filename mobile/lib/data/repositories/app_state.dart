@@ -163,21 +163,25 @@ class AppState extends ChangeNotifier {
       }
     }
     if (shops.isNotEmpty) {
-      final currentSavedId = prefs.getString(AppPrefsKeys.activeShopId);
-      activeShop = shops.firstWhere(
-        (s) => s.id == currentSavedId,
-        orElse: () => shops.first,
-      );
-      await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
-      await repository.seedDefaultUomsIfEmpty(
-        activeShop!.id,
-        queue: !isDemoMode,
-      );
-      await _refreshShopSyncMeta();
+      await _selectActiveShop(prefs);
     } else {
       activeShop = null;
     }
     shopDataRevision++;
+  }
+
+  Future<void> _selectActiveShop(SharedPreferences prefs) async {
+    final currentSavedId = prefs.getString(AppPrefsKeys.activeShopId);
+    activeShop = shops.firstWhere(
+      (s) => s.id == currentSavedId,
+      orElse: () => shops.first,
+    );
+    await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
+    await repository.seedDefaultUomsIfEmpty(
+      activeShop!.id,
+      queue: !isDemoMode,
+    );
+    await _refreshShopSyncMeta();
   }
 
   Future<void> switchShop(Shop shop) async {
@@ -242,8 +246,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> syncNow() async {
-    final shop = activeShop;
-    if (shop == null || isSyncing) return;
+    if (isSyncing) return;
     if (isDemoMode) {
       lastSyncMessage = 'Offline Demo Mode — data stays on this phone.';
       notifyListeners();
@@ -263,13 +266,28 @@ class AppState extends ChangeNotifier {
     isSyncing = true;
     notifyListeners();
     try {
-      lastSyncMessage = await repository.syncShop(
-        apiClient: apiClient,
-        shopId: shop.id,
-        deviceId: deviceId,
-      );
-      await _refreshShopSyncMeta();
-      shopDataRevision++;
+      final shop = activeShop;
+      if (shop == null) {
+        final prefs = await SharedPreferences.getInstance();
+        final remoteShops = await apiClient.fetchMyShops();
+        await repository.syncCachedShopList(remoteShops);
+        shops = remoteShops;
+        if (shops.isNotEmpty) {
+          await _selectActiveShop(prefs);
+          lastSyncMessage = 'Loaded ${shops.length} shop(s).';
+        } else {
+          lastSyncMessage = 'No shops found for your account yet.';
+        }
+        shopDataRevision++;
+      } else {
+        lastSyncMessage = await repository.syncShop(
+          apiClient: apiClient,
+          shopId: shop.id,
+          deviceId: deviceId,
+        );
+        await _refreshShopSyncMeta();
+        shopDataRevision++;
+      }
     } catch (e) {
       lastSyncMessage = 'Sync failed: $e';
     } finally {

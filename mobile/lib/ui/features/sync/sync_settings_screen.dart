@@ -31,7 +31,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
 
   Future<void> _load() async {
     final shop = widget.appState.activeShop;
-    if (shop == null) return;
+    if (shop == null) {
+      if (_queue.isNotEmpty) {
+        setState(() => _queue = []);
+      }
+      return;
+    }
     final items = await widget.appState.repository.getQueueItems(shop.id);
     if (!mounted) return;
     setState(() => _queue = items);
@@ -40,6 +45,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = widget.appState;
+    final activeShop = state.activeShop;
+    final syncLabel = activeShop == null ? 'Check for Shops' : 'Sync Now';
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -62,12 +69,21 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                Text('Shop: ${state.activeShop?.name ?? 'None'}'),
+                if (state.userPhone != null)
+                  Text('Account: ${state.userPhone}'),
+                Text('Shop: ${activeShop?.name ?? 'None yet'}'),
                 Text('Device ID: ${state.deviceId}'),
                 Text('Pending events: ${state.pendingSyncCount}'),
                 Text('Last sync: ${state.lastSyncTime ?? 'Never'}'),
                 Text('Supabase configured: ${AppConfig.isSupabaseConfigured ? 'Yes' : 'No'}'),
                 Text('API configured: ${AppConfig.isApiConfigured ? 'Yes' : 'No'}'),
+                if (activeShop == null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'No shop is active yet. Create a shop or check for shops shared with your number.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                ],
                 if (state.lastSyncMessage != null) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -87,7 +103,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                           ),
                         )
                       : const Icon(Icons.sync),
-                  label: Text(state.isSyncing ? 'Syncing...' : 'Sync Now'),
+                  label: Text(state.isSyncing ? 'Syncing...' : syncLabel),
                   onPressed: state.isSyncing
                       ? null
                       : () async {
@@ -105,7 +121,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
-        if (_queue.isEmpty)
+        if (activeShop == null)
+          Text(
+            'Create or select a shop to view its sync queue.',
+            style: TextStyle(color: Colors.grey.shade600),
+          )
+        else if (_queue.isEmpty)
           Text('Queue is empty.', style: TextStyle(color: Colors.grey.shade600))
         else
           ..._queue.map(

@@ -7,6 +7,7 @@ import 'package:iomanager/data/services/local_db.dart';
 import 'package:iomanager/ui/core/app_drawer.dart';
 import 'package:iomanager/ui/features/home/home_screen.dart';
 import 'package:iomanager/ui/features/shops/shops_screen.dart';
+import 'package:iomanager/ui/features/sync/sync_settings_screen.dart';
 
 AppState _makeEmptyOnlineState() {
   final state = AppState(repository: ShopRepository(localDb: LocalDb.instance));
@@ -98,5 +99,27 @@ void main() {
 
     await tester.tap(find.text('Home'));
     expect(selected, [AppSection.home]);
+  });
+
+  testWidgets('SyncSettingsScreen with no shops shows Check for Shops and queue hint', (tester) async {
+    final state = _makeEmptyOnlineState();
+    state.userPhone = '+91 98765 43210';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SyncSettingsScreen(appState: state),
+        ),
+      ),
+    );
+
+    expect(find.text('Account: +91 98765 43210'), findsOneWidget);
+    expect(find.text('Shop: None yet'), findsOneWidget);
+    expect(find.text('Check for Shops'), findsOneWidget);
+    expect(
+      find.text('Create or select a shop to view its sync queue.'),
+      findsOneWidget,
+    );
+    expect(find.text('Queue is empty.'), findsNothing);
   });
 }
