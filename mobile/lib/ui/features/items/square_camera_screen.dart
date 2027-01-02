@@ -29,6 +29,7 @@ class _SquareCameraScreenState extends State<SquareCameraScreen>
   CameraController? _controller;
   bool _initializing = true;
   bool _capturing = false;
+  bool _noCamera = false;
   bool _permissionDenied = false;
   bool _permanentlyDenied = false;
   bool _waitingForSettings = false;
@@ -79,9 +80,11 @@ class _SquareCameraScreenState extends State<SquareCameraScreen>
         if (!mounted) return;
         setState(() {
           _initializing = false;
+          _noCamera = true;
           _permissionDenied = false;
           _permanentlyDenied = false;
-          _error = 'No camera found on this device.';
+          _error =
+              'No camera is available on this device. You can still pick a photo from Gallery or use all other features normally.';
         });
         return;
       }
@@ -281,7 +284,15 @@ class _SquareCameraScreenState extends State<SquareCameraScreen>
                             ),
                           ),
                           const SizedBox(height: 22),
-                          if (_permanentlyDenied)
+                          if (_noCamera)
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Go Back'),
+                              ),
+                            )
+                          else if (_permanentlyDenied) ...[
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
@@ -289,33 +300,45 @@ class _SquareCameraScreenState extends State<SquareCameraScreen>
                                 label: const Text('Open App Settings'),
                                 onPressed: _openAppSettings,
                               ),
-                            )
-                          else
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white54),
+                                  minimumSize: const Size.fromHeight(48),
+                                ),
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Go Back'),
+                              ),
+                            ),
+                          ] else ...[
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
                                 icon: const Icon(Icons.refresh),
                                 label: Text(
-                                  _permissionDenied
-                                      ? 'Allow Camera'
-                                      : 'Retry',
+                                  _permissionDenied ? 'Allow Camera' : 'Retry',
                                 ),
                                 onPressed: _initCamera,
                               ),
                             ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(color: Colors.white54),
-                                minimumSize: const Size.fromHeight(48),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white54),
+                                  minimumSize: const Size.fromHeight(48),
+                                ),
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Go Back'),
                               ),
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('Go Back'),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
