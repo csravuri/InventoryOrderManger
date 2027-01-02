@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/app_constants.dart';
@@ -276,6 +277,28 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
     );
   }
 
+  Future<void> _editQty(int idx) async {
+    final line = _cart[idx];
+    final nextQty = await showDialog<int>(
+      context: context,
+      builder: (_) => _QtyInputDialog(
+        itemName: line.itemSummary.item.name,
+        uomCode: line.uom.code,
+        initialQty: line.enteredQty,
+      ),
+    );
+    if (nextQty == null || !mounted) return;
+    setState(() {
+      if (nextQty <= 0) {
+        _cart.removeAt(idx);
+      } else {
+        line.enteredQty = nextQty;
+        _recalcLine(line);
+      }
+      _syncCollectedDefault();
+    });
+  }
+
   Future<void> _setManualPrice(_CartLine line) async {
     final breakdown = line.calc.matched
         ? line.calc.lines
@@ -537,6 +560,21 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
                                     color: AppTheme.primary,
                                   ),
                                 ),
+                                IconButton(
+                                  tooltip: 'Remove item',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: AppTheme.danger,
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _cart.removeAt(idx);
+                                      _syncCollectedDefault();
+                                    });
+                                  },
+                                ),
                               ],
                             ),
                             const SizedBox(height: 8),
@@ -557,13 +595,29 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
                                     });
                                   },
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                                  child: Text(
-                                    '${line.enteredQty}',
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
+                                InkWell(
+                                  onTap: () => _editQty(idx),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    constraints:
+                                        const BoxConstraints(minWidth: 44),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: Colors.grey.shade300,
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '${line.enteredQty}',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1432,6 +1486,92 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
         FilledButton(
           onPressed: _apply,
           child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
+class _QtyInputDialog extends StatefulWidget {
+  const _QtyInputDialog({
+    required this.itemName,
+    required this.uomCode,
+    required this.initialQty,
+  });
+
+  final String itemName;
+  final String uomCode;
+  final int initialQty;
+
+  @override
+  State<_QtyInputDialog> createState() => _QtyInputDialogState();
+}
+
+class _QtyInputDialogState extends State<_QtyInputDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final text = '${widget.initialQty}';
+    _ctrl = TextEditingController(text: text)
+      ..selection = TextSelection(baseOffset: 0, extentOffset: text.length);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final qty = int.tryParse(_ctrl.text.trim());
+    if (qty == null) return;
+    Navigator.pop(context, qty);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Quantity · ${widget.itemName}'),
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: TextFormField(
+          controller: _ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          onFieldSubmitted: (_) => _apply(),
+          decoration: InputDecoration(
+            labelText: 'Quantity (${widget.uomCode})',
+            helperText: 'Enter 0 to remove this item',
+          ),
+          validator: (v) {
+            final qty = int.tryParse(v?.trim() ?? '');
+            if (qty == null) return 'Enter a whole number.';
+            return null;
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, 0),
+          child: const Text(
+            'Remove',
+            style: TextStyle(color: AppTheme.danger),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _apply,
+          child: const Text('Update'),
         ),
       ],
     );

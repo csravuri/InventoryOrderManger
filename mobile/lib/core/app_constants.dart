@@ -40,6 +40,7 @@ class AppTimeouts {
   static const shortApi = Duration(seconds: 45);
   static const authApi = Duration(seconds: 65);
   static const syncApi = Duration(seconds: 75);
+  static const autoSyncDebounce = Duration(seconds: 2);
 }
 
 class AppStrings {

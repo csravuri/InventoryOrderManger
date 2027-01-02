@@ -39,6 +39,7 @@ class AppState extends ChangeNotifier {
   int shopDataRevision = 0;
 
   StreamSubscription<List<ConnectivityResult>>? _connSub;
+  Timer? _autoSyncTimer;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -56,6 +57,9 @@ class AppState extends ChangeNotifier {
       if (nowOnline != isOnline) {
         isOnline = nowOnline;
         notifyListeners();
+        if (nowOnline && pendingSyncCount > 0) {
+          _scheduleAutoSync();
+        }
       }
     });
 
@@ -76,10 +80,14 @@ class AppState extends ChangeNotifier {
 
     initialized = true;
     notifyListeners();
+    if (pendingSyncCount > 0) {
+      _scheduleAutoSync();
+    }
   }
 
   @override
   void dispose() {
+    _autoSyncTimer?.cancel();
     _connSub?.cancel();
     super.dispose();
   }
@@ -229,6 +237,25 @@ class AppState extends ChangeNotifier {
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
+    if (pendingSyncCount > 0) {
+      _scheduleAutoSync();
+    }
+  }
+
+  void _scheduleAutoSync() {
+    if (!isAuthenticated ||
+        isDemoMode ||
+        !isOnline ||
+        !AppConfig.isApiConfigured ||
+        activeShop == null) {
+      return;
+    }
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(AppTimeouts.autoSyncDebounce, () {
+      if (!isSyncing && pendingSyncCount > 0 && isOnline && !isDemoMode) {
+        unawaited(syncNow());
+      }
+    });
   }
 
   Future<void> _refreshShopSyncMeta() async {
@@ -295,6 +322,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _autoSyncTimer?.cancel();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppPrefsKeys.demoMode, false);
     if (AppConfig.isSupabaseConfigured && !isDemoMode) {
