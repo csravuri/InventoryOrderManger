@@ -56,25 +56,33 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
   // so subsequent ITEM_UPSERT / PRICE_PACK_UPSERT / SALE_POST events self-heal.
   const uomRemap = new Map<string, string>();
 
+  // Preload already-processed eventIds in one query instead of per-event findUnique calls.
+  const eventIds = Array.from(new Set(events.map((e) => e.eventId)));
+  const existingRows =
+    eventIds.length > 0
+      ? await prisma.syncEvent.findMany({
+          where: { eventId: { in: eventIds } },
+          select: { eventId: true, shopId: true, result: true },
+        })
+      : [];
+  const existingByEventId = new Map(existingRows.map((r) => [r.eventId, r]));
+
   for (const event of events) {
     try {
-      const outcome = await prisma.$transaction(async (tx) => {
-        const existing = await tx.syncEvent.findUnique({
-          where: { eventId: event.eventId },
-          select: { shopId: true, result: true },
-        });
-
-        if (existing) {
-          if (existing.shopId !== shopId) {
-            throw new Error("Event ID already used in a different shop");
-          }
-          const prevResult = existing.result as { id?: string; replacedLocalId?: string } | null;
-          if (prevResult?.id && prevResult.replacedLocalId && prevResult.id !== prevResult.replacedLocalId) {
-            uomRemap.set(prevResult.replacedLocalId, prevResult.id);
-          }
-          return { status: "duplicate" as const, data: existing.result };
+      const existing = existingByEventId.get(event.eventId);
+      if (existing) {
+        if (existing.shopId !== shopId) {
+          throw new Error("Event ID already used in a different shop");
         }
+        const prevResult = existing.result as { id?: string; replacedLocalId?: string } | null;
+        if (prevResult?.id && prevResult.replacedLocalId && prevResult.id !== prevResult.replacedLocalId) {
+          uomRemap.set(prevResult.replacedLocalId, prevResult.id);
+        }
+        results.push({ eventId: event.eventId, status: "duplicate", data: existing.result });
+        continue;
+      }
 
+      const outcome = await prisma.$transaction(async (tx) => {
         const data = await applyEvent(tx, {
           shopId,
           deviceId,
@@ -99,6 +107,11 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
         return { status: "applied" as const, data };
       });
 
+      existingByEventId.set(event.eventId, {
+        eventId: event.eventId,
+        shopId,
+        result: (outcome.data ?? {}) as Prisma.JsonValue,
+      });
       results.push({ eventId: event.eventId, ...outcome });
     } catch (err) {
       results.push({
@@ -122,6 +135,17 @@ syncRouter.get("/v1/shops/:shopId/sync/pull", requireShopMember, async (req, res
         : new Date("1970-01-01T00:00:00.000Z");
     const serverTime = new Date().toISOString();
     const prisma = getPrisma();
+    const wrap = (rows: unknown[]) => toSnakeRows(rows as Array<Record<string, unknown>>);
+
+    if (req.query.uomsOnly === "true") {
+      const uoms = await prisma.uom.findMany({ where: { shopId } });
+      res.json({
+        serverTime,
+        since: since.toISOString(),
+        data: { uoms: wrap(uoms) },
+      });
+      return;
+    }
 
     const [
       uoms,
@@ -154,8 +178,6 @@ syncRouter.get("/v1/shops/:shopId/sync/pull", requireShopMember, async (req, res
       prisma.customerLedger.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
       prisma.stockAudit.findMany({ where: { shopId, serverReceivedAt: { gte: since } } }),
     ]);
-
-    const wrap = (rows: unknown[]) => toSnakeRows(rows as Array<Record<string, unknown>>);
 
     res.json({
       serverTime,

@@ -197,10 +197,15 @@ class ApiClient {
   Future<Map<String, dynamic>> pullChanges({
     required String shopId,
     String? sinceIso,
+    bool uomsOnly = false,
   }) async {
+    final params = <String, String>{
+      if (sinceIso != null) 'since': sinceIso,
+      if (uomsOnly) 'uomsOnly': 'true',
+    };
     final uri = _uri(
       '/v1/shops/$shopId/sync/pull',
-      sinceIso != null ? {'since': sinceIso} : null,
+      params.isEmpty ? null : params,
     );
     final res = await _client
         .get(uri, headers: _headers())

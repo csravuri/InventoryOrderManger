@@ -1595,12 +1595,12 @@ class ShopRepository {
       [shopId],
     );
     final errEvents = await db.rawQuery(
-      "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status = 'error'",
+      "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status = 'error' AND (LOWER(COALESCE(last_error, '')) LIKE '%uom%' OR LOWER(COALESCE(last_error, '')) LIKE '%fkey%')",
       [shopId],
     );
     final hasErrorEvents = ((errEvents.first['cnt'] as int?) ?? 0) > 0;
     if (sinceIso == null || dupUoms.isNotEmpty || hasErrorEvents) {
-      final prePull = await apiClient.pullChanges(shopId: shopId);
+      final prePull = await apiClient.pullChanges(shopId: shopId, uomsOnly: true);
       final preData = prePull['data'] as Map<String, dynamic>? ?? {};
       final preUoms = preData['uoms'] as List<dynamic>? ?? [];
       if (preUoms.isNotEmpty) {
@@ -1726,13 +1726,20 @@ class ShopRepository {
     final serverTime = pullResp['serverTime'] as String?;
 
     await db.transaction((tx) async {
-      Future<void> upsertRows(
+      await _reconcileUomsFromServer(
+        tx,
+        shopId,
+        data['uoms'] as List<dynamic>? ?? [],
+      );
+
+      final batch = tx.batch();
+      void upsertRows(
         String table,
         List<dynamic> rows,
         Map<String, Object?> Function(Map<String, dynamic>) mapper,
-      ) async {
+      ) {
         for (final raw in rows) {
-          await tx.insert(
+          batch.insert(
             table,
             mapper(raw as Map<String, dynamic>),
             conflictAlgorithm: ConflictAlgorithm.replace,
@@ -1740,12 +1747,7 @@ class ShopRepository {
         }
       }
 
-      await _reconcileUomsFromServer(
-        tx,
-        shopId,
-        data['uoms'] as List<dynamic>? ?? [],
-      );
-      await upsertRows('items', data['items'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('items', data['items'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'sku_code': r['sku_code'],
@@ -1758,7 +1760,7 @@ class ShopRepository {
             'is_active': (r['is_active'] as bool? ?? true) ? 1 : 0,
             'updated_at': r['updated_at'],
           });
-      await upsertRows(
+      upsertRows(
         'item_uom_conversions',
         data['item_uom_conversions'] as List<dynamic>? ?? [],
         (r) => {
@@ -1771,7 +1773,7 @@ class ShopRepository {
           'updated_at': r['updated_at'],
         },
       );
-      await upsertRows(
+      upsertRows(
         'item_price_packs',
         data['item_price_packs'] as List<dynamic>? ?? [],
         (r) => {
@@ -1786,7 +1788,7 @@ class ShopRepository {
           'updated_at': r['updated_at'],
         },
       );
-      await upsertRows('customers', data['customers'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('customers', data['customers'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'name': r['name'],
@@ -1796,7 +1798,7 @@ class ShopRepository {
             'is_active': (r['is_active'] as bool? ?? true) ? 1 : 0,
             'updated_at': r['updated_at'],
           });
-      await upsertRows(
+      upsertRows(
         'stock_movements',
         data['stock_movements'] as List<dynamic>? ?? [],
         (r) => {
@@ -1812,7 +1814,7 @@ class ShopRepository {
           'event_time': r['event_time'],
         },
       );
-      await upsertRows('purchases', data['purchases'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('purchases', data['purchases'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'purchase_no': r['purchase_no'],
@@ -1824,7 +1826,7 @@ class ShopRepository {
             'device_id': r['device_id'],
             'purchase_time': r['purchase_time'],
           });
-      await upsertRows(
+      upsertRows(
         'purchase_lines',
         data['purchase_lines'] as List<dynamic>? ?? [],
         (r) => {
@@ -1842,7 +1844,7 @@ class ShopRepository {
           'line_cost_paise': r['line_cost_paise'],
         },
       );
-      await upsertRows('sales', data['sales'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('sales', data['sales'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'order_no': r['order_no'],
@@ -1857,7 +1859,7 @@ class ShopRepository {
             'device_id': r['device_id'],
             'sale_time': r['sale_time'],
           });
-      await upsertRows('sale_lines', data['sale_lines'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('sale_lines', data['sale_lines'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'sale_id': r['sale_id'],
@@ -1875,7 +1877,7 @@ class ShopRepository {
             'is_manual_price': (r['is_manual_price'] as bool? ?? false) ? 1 : 0,
             'pricing_breakdown_json': jsonEncode(r['pricing_breakdown_json'] ?? []),
           });
-      await upsertRows('payments', data['payments'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('payments', data['payments'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
             'customer_id': r['customer_id'],
@@ -1886,7 +1888,7 @@ class ShopRepository {
             'device_id': r['device_id'],
             'payment_time': r['payment_time'],
           });
-      await upsertRows(
+      upsertRows(
         'customer_ledger',
         data['customer_ledger'] as List<dynamic>? ?? [],
         (r) => {
@@ -1902,7 +1904,7 @@ class ShopRepository {
           'event_time': r['event_time'],
         },
       );
-      await upsertRows(
+      upsertRows(
         'stock_audits',
         data['stock_audits'] as List<dynamic>? ?? [],
         (r) => {
@@ -1917,13 +1919,14 @@ class ShopRepository {
           'audit_time': r['audit_time'],
         },
       );
-      await upsertRows('sku_stock', data['sku_stock'] as List<dynamic>? ?? [], (r) => {
+      upsertRows('sku_stock', data['sku_stock'] as List<dynamic>? ?? [], (r) => {
             'shop_id': r['shop_id'],
             'item_id': r['item_id'],
             'qty_base': r['qty_base'],
             'version': r['version'],
             'updated_at': r['updated_at'],
           });
+      await batch.commit(noResult: true);
     });
 
     if (serverTime != null) {
