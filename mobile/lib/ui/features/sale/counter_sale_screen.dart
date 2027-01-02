@@ -12,6 +12,8 @@ import '../../../domain/models/shop_models.dart';
 import '../../../domain/use_cases/pricing_engine.dart';
 import '../../core/app_theme.dart';
 
+typedef _ManualPriceResult = ({bool reset, bool perUnit, int amountPaise});
+
 class _CartLine {
   _CartLine({
     required this.itemSummary,
@@ -24,7 +26,8 @@ class _CartLine {
   Uom uom;
   int conversionFactor;
   int enteredQty;
-  int? manualPricePaise;
+  int? manualTotalPricePaise;
+  int? manualUnitPricePaise;
   PriceCalculationResult calc = const PriceCalculationResult(
     matched: false,
     totalPaise: null,
@@ -32,9 +35,19 @@ class _CartLine {
   );
 
   int get baseQty => enteredQty * conversionFactor;
-  int get lineTotalPaise =>
-      manualPricePaise ?? calc.totalPaise ?? 0;
-  bool get needsManualPrice => manualPricePaise == null && !calc.matched;
+  bool get isManualPrice =>
+      manualUnitPricePaise != null || manualTotalPricePaise != null;
+  int get lineTotalPaise {
+    if (manualUnitPricePaise != null) return manualUnitPricePaise! * enteredQty;
+    if (manualTotalPricePaise != null) return manualTotalPricePaise!;
+    return calc.totalPaise ?? 0;
+  }
+  bool get needsManualPrice => !isManualPrice && !calc.matched;
+
+  void clearManualPrice() {
+    manualTotalPricePaise = null;
+    manualUnitPricePaise = null;
+  }
 }
 
 class CounterSaleScreen extends StatefulWidget {
@@ -269,7 +282,7 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
             .map((b) => '${b.count}× ${b.label} @ ${formatInr(b.unitPackPricePaise)}')
             .join(' + ')
         : null;
-    final res = await showDialog<int?>(
+    final res = await showDialog<_ManualPriceResult>(
       context: context,
       builder: (_) => _ManualPriceDialog(
         itemName: line.itemSummary.item.name,
@@ -277,12 +290,21 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
         uomCode: line.uom.code,
         originalPaise: line.calc.totalPaise,
         originalBreakdown: breakdown,
-        initialPaise: line.manualPricePaise,
+        initialUnitPaise: line.manualUnitPricePaise,
+        initialTotalPaise: line.manualTotalPricePaise,
       ),
     );
     if (res == null || !mounted) return;
     setState(() {
-      line.manualPricePaise = res == -1 ? null : res;
+      if (res.reset) {
+        line.clearManualPrice();
+      } else if (res.perUnit) {
+        line.manualUnitPricePaise = res.amountPaise;
+        line.manualTotalPricePaise = null;
+      } else {
+        line.manualTotalPricePaise = res.amountPaise;
+        line.manualUnitPricePaise = null;
+      }
       _syncCollectedDefault();
     });
   }
@@ -327,8 +349,8 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
               enteredQty: l.enteredQty,
               calculatedPaise: l.calc.totalPaise ?? l.lineTotalPaise,
               finalLinePaise: l.lineTotalPaise,
-              isManualPrice: l.manualPricePaise != null,
-              breakdown: l.manualPricePaise != null ? const [] : l.calc.lines,
+              isManualPrice: l.isManualPrice,
+              breakdown: l.isManualPrice ? const [] : l.calc.lines,
             ),
           )
           .toList();
@@ -573,6 +595,7 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
                                             .firstWhere((u) => u.id == uomId);
                                         line.conversionFactor = _factorFor(
                                             line.itemSummary, uomId);
+                                        line.clearManualPrice();
                                         _recalcLine(line);
                                         _syncCollectedDefault();
                                       });
@@ -586,15 +609,39 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
                                 TextButton(
                                   onPressed: () => _setManualPrice(line),
                                   child: Text(
-                                    line.manualPricePaise != null
+                                    line.isManualPrice
                                         ? 'Manual'
                                         : 'Override',
                                   ),
                                 ),
                               ],
                             ),
-                            if (line.manualPricePaise == null &&
-                                line.calc.matched)
+                            if (line.manualUnitPricePaise != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '${line.enteredQty}× 1 ${line.uom.code} @ ${formatInr(line.manualUnitPricePaise!)} (manual) = ${formatInr(line.lineTotalPaise)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.warning,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              )
+                            else if (line.manualTotalPricePaise != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'Fixed manual: ${formatInr(line.manualTotalPricePaise!)}'
+                                  '${line.enteredQty > 1 ? '  (${formatInr((line.manualTotalPricePaise! / line.enteredQty).round())}/${line.uom.code})' : ''}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.warning,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              )
+                            else if (line.calc.matched)
                               Padding(
                                 padding: const EdgeInsets.only(top: 4),
                                 child: Text(
@@ -1168,7 +1215,8 @@ class _ManualPriceDialog extends StatefulWidget {
     required this.uomCode,
     this.originalPaise,
     this.originalBreakdown,
-    this.initialPaise,
+    this.initialUnitPaise,
+    this.initialTotalPaise,
   });
 
   final String itemName;
@@ -1176,7 +1224,8 @@ class _ManualPriceDialog extends StatefulWidget {
   final String uomCode;
   final int? originalPaise;
   final String? originalBreakdown;
-  final int? initialPaise;
+  final int? initialUnitPaise;
+  final int? initialTotalPaise;
 
   @override
   State<_ManualPriceDialog> createState() => _ManualPriceDialogState();
@@ -1185,18 +1234,30 @@ class _ManualPriceDialog extends StatefulWidget {
 class _ManualPriceDialogState extends State<_ManualPriceDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _ctrl;
-  bool _perUnit = false;
+  late bool _perUnit;
 
   String get _qtyLabel => '${widget.qty} ${widget.uomCode}';
+  bool get _isOverridden =>
+      widget.initialUnitPaise != null || widget.initialTotalPaise != null;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = TextEditingController(
-      text: widget.initialPaise != null
-          ? paiseToInputString(widget.initialPaise!)
-          : '',
-    );
+    if (widget.initialUnitPaise != null) {
+      _perUnit = true;
+      _ctrl = TextEditingController(
+        text: paiseToInputString(widget.initialUnitPaise!),
+      );
+    } else if (widget.initialTotalPaise != null) {
+      _perUnit = false;
+      _ctrl = TextEditingController(
+        text: paiseToInputString(widget.initialTotalPaise!),
+      );
+    } else {
+      // Default to per-unit for qty=1 so bumping qty scales naturally.
+      _perUnit = widget.qty == 1;
+      _ctrl = TextEditingController();
+    }
   }
 
   @override
@@ -1224,14 +1285,16 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final paise = parseRupeesToPaise(_ctrl.text);
     if (paise == null) return;
-    final totalPaise = _perUnit ? paise * widget.qty : paise;
-    Navigator.pop(context, totalPaise);
+    Navigator.pop<_ManualPriceResult>(context, (
+      reset: false,
+      perUnit: _perUnit,
+      amountPaise: paise,
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     final hasOriginal = widget.originalPaise != null;
-    final isOverridden = widget.initialPaise != null;
     final showToggle = widget.qty > 1;
     final originalUnitPaise =
         hasOriginal ? (widget.originalPaise! / widget.qty).round() : null;
@@ -1239,8 +1302,8 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
     final previewText = (!showToggle || enteredPaise == null)
         ? null
         : (_perUnit
-            ? 'Total for $_qtyLabel: ${formatInr(enteredPaise * widget.qty)}'
-            : 'Per 1 ${widget.uomCode}: ${formatInr((enteredPaise / widget.qty).round())}');
+            ? 'Total for $_qtyLabel: ${formatInr(enteredPaise * widget.qty)} (scales with qty)'
+            : 'Per 1 ${widget.uomCode}: ${formatInr((enteredPaise / widget.qty).round())} (fixed total)');
 
     return AlertDialog(
       title: Text('Override price · ${widget.itemName}'),
@@ -1294,12 +1357,12 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
                   showSelectedIcon: false,
                   segments: [
                     ButtonSegment(
-                      value: false,
-                      label: Text('Total ($_qtyLabel)'),
-                    ),
-                    ButtonSegment(
                       value: true,
                       label: Text('Per ${widget.uomCode}'),
+                    ),
+                    ButtonSegment(
+                      value: false,
+                      label: Text('Fixed ($_qtyLabel)'),
                     ),
                   ],
                   selected: {_perUnit},
@@ -1318,7 +1381,7 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
                 decoration: InputDecoration(
                   labelText: _perUnit
                       ? 'Price per 1 ${widget.uomCode} (₹)'
-                      : 'Total price for $_qtyLabel (₹)',
+                      : 'Fixed total for $_qtyLabel (₹)',
                   prefixText: '₹',
                   hintText: hasOriginal
                       ? paiseToInputString(
@@ -1353,9 +1416,13 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
         ),
       ),
       actions: [
-        if (isOverridden && hasOriginal)
+        if (_isOverridden && hasOriginal)
           TextButton(
-            onPressed: () => Navigator.pop(context, -1),
+            onPressed: () => Navigator.pop<_ManualPriceResult>(context, (
+              reset: true,
+              perUnit: false,
+              amountPaise: 0,
+            )),
             child: const Text('Reset to Original'),
           ),
         TextButton(
