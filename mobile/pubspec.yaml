@@ -17,7 +17,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
 # Legacy .NET MAUI Play Store build was 1.5 (versionCode 5).
-version: 2.0.1+7
+version: 2.0.2+8
 
 environment:
   sdk: ^3.9.2
@@ -45,6 +45,10 @@ dependencies:
   url_launcher: ^6.3.2
   intl: ^0.20.3
   connectivity_plus: ^7.3.2
+  camera: ^0.12.0+1
+  flutter_image_compress: ^2.5.2
+  image_cropper: ^12.2.1
+  image: ^4.15.1
 
 dev_dependencies:
   flutter_test:
