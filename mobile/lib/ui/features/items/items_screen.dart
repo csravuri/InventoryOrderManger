@@ -7,6 +7,7 @@ import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/item_models.dart';
 import '../../core/app_theme.dart';
 import 'item_form_screen.dart';
+import 'item_image_preview.dart';
 
 class ItemsScreen extends StatefulWidget {
   const ItemsScreen({super.key, required this.appState});
@@ -153,6 +154,9 @@ class _ItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = summary.item;
     final img = item.imagePath;
+    final hasImage = img != null &&
+        img.isNotEmpty &&
+        (img.startsWith('http') || File(img).existsSync());
     Widget thumb = Container(
       width: 52,
       height: 52,
@@ -185,6 +189,37 @@ class _ItemCard extends StatelessWidget {
           ),
         );
       }
+    }
+
+    if (hasImage) {
+      thumb = GestureDetector(
+        onTap: () => ItemImagePreviewScreen.open(
+          context,
+          title: item.name,
+          imagePath: img,
+        ),
+        child: Stack(
+          children: [
+            thumb,
+            Positioned(
+              right: 2,
+              bottom: 2,
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Icon(
+                  Icons.zoom_in,
+                  size: 12,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
     }
 
     return Card(

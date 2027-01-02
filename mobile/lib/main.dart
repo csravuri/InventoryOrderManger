@@ -175,6 +175,9 @@ class _MainShellState extends State<MainShell> {
         );
     }
 
+    final showSyncIcon =
+        !state.isDemoMode && (!state.isOnline || state.lastSyncFailed);
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -192,24 +195,35 @@ class _MainShellState extends State<MainShell> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Sync now',
-            onPressed: state.isSyncing ? null : () => state.syncNow(),
-            icon: state.isSyncing
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
+          if (effectiveSection != AppSection.home)
+            IconButton(
+              tooltip: 'Home',
+              onPressed: () => _navigate(AppSection.home),
+              icon: const Icon(Icons.home_outlined),
+            ),
+          if (showSyncIcon)
+            IconButton(
+              tooltip: state.lastSyncFailed
+                  ? 'Sync failed — tap to retry'
+                  : 'Offline — tap to retry sync',
+              onPressed: state.isSyncing ? null : () => state.syncNow(),
+              icon: state.isSyncing
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Badge(
+                      isLabelVisible: state.pendingSyncCount > 0,
+                      label: Text('${state.pendingSyncCount}'),
+                      child: Icon(
+                        state.lastSyncFailed ? Icons.sync_problem : Icons.sync,
+                      ),
                     ),
-                  )
-                : Badge(
-                    isLabelVisible: state.pendingSyncCount > 0,
-                    label: Text('${state.pendingSyncCount}'),
-                    child: const Icon(Icons.sync),
-                  ),
-          ),
+            ),
         ],
       ),
       drawer: AppDrawer(

@@ -10,6 +10,8 @@ import '../../../data/services/image_service.dart';
 import '../../../domain/models/item_models.dart';
 import '../../../domain/models/shop_models.dart';
 import '../../core/app_theme.dart';
+import 'item_image_preview.dart';
+import 'square_camera_screen.dart';
 
 const _uuid = Uuid();
 
@@ -172,12 +174,34 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   }
 
   Future<void> _pickPhoto(bool fromCamera) async {
-    final file = await _imageService.pickCompressedPhoto(fromCamera: fromCamera);
-    if (file == null || !mounted) return;
+    File? processed;
+    try {
+      if (fromCamera) {
+        final raw = await SquareCameraScreen.capture(context);
+        if (raw == null || !mounted) return;
+        processed = await _imageService.cropCenterSquareAndCompressToWebp(raw);
+      } else {
+        processed = await _imageService.pickAndCropGalleryPhoto();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not process photo: $e')),
+        );
+      }
+      return;
+    }
+
+    if (processed == null || !mounted) return;
+    final kb = (await processed.length() / 1024).round();
+    if (!mounted) return;
     setState(() {
-      _pendingPhoto = file;
-      _imagePath = file.path;
+      _pendingPhoto = processed;
+      _imagePath = processed!.path;
     });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Photo ready ($kb KB · WebP)')),
+    );
   }
 
   int _factorForUom(String uomId) {
@@ -345,6 +369,23 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                                   _pickPhoto(false);
                                 },
                               ),
+                              if (_imagePath != null)
+                                ListTile(
+                                  leading: const Icon(Icons.zoom_in_outlined),
+                                  title: const Text('View Full Photo'),
+                                  onTap: () {
+                                    final path = _imagePath!;
+                                    final title = _nameCtrl.text.trim().isEmpty
+                                        ? 'Product Photo'
+                                        : _nameCtrl.text.trim();
+                                    Navigator.pop(ctx);
+                                    ItemImagePreviewScreen.open(
+                                      context,
+                                      title: title,
+                                      imagePath: path,
+                                    );
+                                  },
+                                ),
                               if (_imagePath != null)
                                 ListTile(
                                   leading: const Icon(Icons.delete_outline,
