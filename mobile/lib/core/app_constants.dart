@@ -21,6 +21,8 @@ class AppLimits {
   static const shopNameMax = 100;
   static const shopCodeMax = 16;
   static const displayNameMax = 80;
+  static const itemNameMax = 150;
+  static const skuCodeMax = 40;
   static const customerNameMax = 120;
   static const addressMax = 300;
   static const notesMax = 500;

@@ -135,9 +135,129 @@ class _ShopsScreenState extends State<ShopsScreen> {
   @override
   Widget build(BuildContext context) {
     final active = widget.appState.activeShop;
+    final shops = widget.appState.shops;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (active != null) ...[
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.primary,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.check_circle,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'ACTIVE SHOP',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      active.role.toUpperCase(),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  active.name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  active.code,
+                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+                if (shops.length > 1) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Switch active shop',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('shop_dropdown_${active.id}'),
+                    initialValue: active.id,
+                    dropdownColor: Colors.white,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    items: shops
+                        .map(
+                          (s) => DropdownMenuItem(
+                            value: s.id,
+                            child: Text(
+                              '${s.name} (${s.code})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (shopId) {
+                      if (shopId == null || shopId == active.id) return;
+                      final target = shops.firstWhere((s) => s.id == shopId);
+                      widget.appState.switchShop(target);
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
         Row(
           children: [
             const Text(
@@ -154,7 +274,7 @@ class _ShopsScreenState extends State<ShopsScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        if (widget.appState.shops.isEmpty)
+        if (shops.isEmpty)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -164,26 +284,71 @@ class _ShopsScreenState extends State<ShopsScreen> {
               ),
             ),
           ),
-        ...widget.appState.shops.map((shop) {
+        ...shops.map((shop) {
           final isCurrent = shop.id == active?.id;
           return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Card(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Material(
+              color: isCurrent
+                  ? AppTheme.primary.withValues(alpha: 0.12)
+                  : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: isCurrent ? AppTheme.primary : Colors.grey.shade300,
+                  width: isCurrent ? 1.8 : 1,
+                ),
+              ),
               child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onTap: isCurrent
+                    ? null
+                    : () => widget.appState.switchShop(shop),
                 leading: CircleAvatar(
                   backgroundColor:
                       isCurrent ? AppTheme.primary : Colors.grey.shade200,
                   foregroundColor: isCurrent ? Colors.white : Colors.black87,
-                  child: const Icon(Icons.storefront, size: 20),
+                  child: Icon(
+                    isCurrent ? Icons.check_rounded : Icons.storefront,
+                    size: 20,
+                  ),
                 ),
-                title: Text(shop.name,
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(
+                  shop.name,
+                  style: TextStyle(
+                    fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
+                    color: isCurrent ? AppTheme.primary : Colors.black87,
+                  ),
+                ),
                 subtitle: Text('${shop.code} · ${shop.role.toUpperCase()}'),
                 trailing: isCurrent
-                    ? const Chip(label: Text('Active'))
-                    : TextButton(
+                    ? Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'ACTIVE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    : OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(76, 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
                         onPressed: () => widget.appState.switchShop(shop),
-                        child: const Text('Switch'),
+                        child: const Text('Use'),
                       ),
               ),
             ),

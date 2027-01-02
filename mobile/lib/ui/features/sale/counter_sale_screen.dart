@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../data/repositories/shop_repository.dart';
@@ -51,6 +52,7 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
   final List<_CartLine> _cart = [];
 
   CustomerSummary? _selectedCustomer;
+  String? _walkInCustomerName;
   final _discountCtrl = TextEditingController(text: '0');
   final _collectedCtrl = TextEditingController(text: '0');
   final _cashGivenCtrl = TextEditingController();
@@ -228,46 +230,25 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
   void _openCustomerPicker() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-          children: [
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Walk-in Customer (No credit/advance)'),
-              onTap: () {
-                setState(() => _selectedCustomer = null);
-                Navigator.pop(ctx);
-              },
-            ),
-            const Divider(),
-            ..._customers.map(
-              (c) => ListTile(
-                title: Text(c.customer.name),
-                subtitle: Text(c.customer.phone ?? 'No phone'),
-                trailing: c.netBalancePaise == 0
-                    ? null
-                    : Text(
-                        c.outstandingPaise > 0
-                            ? 'Due ${formatInr(c.outstandingPaise)}'
-                            : 'Adv ${formatInr(c.advancePaise)}',
-                        style: TextStyle(
-                          color: c.outstandingPaise > 0
-                              ? AppTheme.danger
-                              : AppTheme.success,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                onTap: () {
-                  setState(() => _selectedCustomer = c);
-                  Navigator.pop(ctx);
-                },
-              ),
-            ),
-          ],
-        ),
+      builder: (_) => _CustomerPickerSheet(
+        customers: _customers,
+        initialWalkInName: _walkInCustomerName,
+        onSelectWalkIn: (name) {
+          final cleaned = name?.trim();
+          setState(() {
+            _selectedCustomer = null;
+            _walkInCustomerName =
+                (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+          });
+        },
+        onSelectCustomer: (customer) {
+          setState(() {
+            _selectedCustomer = customer;
+            _walkInCustomerName = null;
+          });
+        },
       ),
     );
   }
@@ -340,6 +321,7 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
         discountPaise: _discountPaise,
         collectedPaise: _collectedPaise,
         customer: _selectedCustomer?.customer,
+        customerNameOverride: _walkInCustomerName,
         queue: !widget.appState.isDemoMode,
       );
       await widget.appState.markDataChanged();
@@ -349,6 +331,7 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
       setState(() {
         _cart.clear();
         _selectedCustomer = null;
+        _walkInCustomerName = null;
         _discountCtrl.text = '0';
         _collectedCtrl.text = '0';
         _cashGivenCtrl.clear();
@@ -439,7 +422,10 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.person_outline),
                   label: Text(
-                    _selectedCustomer?.customer.name ?? 'Walk-in Customer',
+                    _selectedCustomer?.customer.name ??
+                        (_walkInCustomerName != null
+                            ? '$_walkInCustomerName (Walk-in)'
+                            : 'Walk-in Customer'),
                     overflow: TextOverflow.ellipsis,
                   ),
                   style: OutlinedButton.styleFrom(
@@ -743,6 +729,145 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _CustomerPickerSheet extends StatefulWidget {
+  const _CustomerPickerSheet({
+    required this.customers,
+    required this.initialWalkInName,
+    required this.onSelectWalkIn,
+    required this.onSelectCustomer,
+  });
+
+  final List<CustomerSummary> customers;
+  final String? initialWalkInName;
+  final ValueChanged<String?> onSelectWalkIn;
+  final ValueChanged<CustomerSummary> onSelectCustomer;
+
+  @override
+  State<_CustomerPickerSheet> createState() => _CustomerPickerSheetState();
+}
+
+class _CustomerPickerSheetState extends State<_CustomerPickerSheet> {
+  late final TextEditingController _walkInCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _walkInCtrl = TextEditingController(text: widget.initialWalkInName ?? '');
+  }
+
+  @override
+  void dispose() {
+    _walkInCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyWalkInName() {
+    widget.onSelectWalkIn(_walkInCtrl.text);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(12, 0, 12, 16 + bottomInset),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: Text(
+                  'Customer for This Bill',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _walkInCtrl,
+                      maxLength: AppLimits.customerNameMax,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _applyWalkInName(),
+                      decoration: const InputDecoration(
+                        labelText: 'Walk-in Customer Name',
+                        hintText: 'Enter name (optional)',
+                        prefixIcon: Icon(Icons.person_outline),
+                        counterText: '',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(84, 46),
+                    ),
+                    onPressed: _applyWalkInName,
+                    child: const Text('Use'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.person_off_outlined),
+                title: const Text('Walk-in (no name / no credit)'),
+                onTap: () {
+                  widget.onSelectWalkIn(null);
+                  Navigator.pop(context);
+                },
+              ),
+              if (widget.customers.isNotEmpty) ...[
+                const Divider(),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: Text(
+                    'Saved Customers',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.black54,
+                    ),
+                  ),
+                ),
+                ...widget.customers.map(
+                  (c) => ListTile(
+                    title: Text(c.customer.name),
+                    subtitle: Text(c.customer.phone ?? 'No phone'),
+                    trailing: c.netBalancePaise == 0
+                        ? null
+                        : Text(
+                            c.outstandingPaise > 0
+                                ? 'Due ${formatInr(c.outstandingPaise)}'
+                                : 'Adv ${formatInr(c.advancePaise)}',
+                            style: TextStyle(
+                              color: c.outstandingPaise > 0
+                                  ? AppTheme.danger
+                                  : AppTheme.success,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                    onTap: () {
+                      widget.onSelectCustomer(c);
+                      Navigator.pop(context);
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

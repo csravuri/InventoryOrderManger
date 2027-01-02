@@ -658,9 +658,15 @@ class ShopRepository {
     required int discountPaise,
     required int collectedPaise,
     Customer? customer,
+    String? customerNameOverride,
     String? notes,
     bool queue = true,
   }) async {
+    final trimmedOverride = customerNameOverride?.trim();
+    final customerNameSnapshot = customer?.name ??
+        ((trimmedOverride != null && trimmedOverride.isNotEmpty)
+            ? trimmedOverride
+            : null);
     final db = await localDb.db;
     final saleId = _uuid.v4();
     final nowDt = DateTime.now().toUtc();
@@ -695,7 +701,7 @@ class ShopRepository {
         'shop_id': shop.id,
         'order_no': orderNo,
         'customer_id': customer?.id,
-        'customer_name_snapshot': customer?.name,
+        'customer_name_snapshot': customerNameSnapshot,
         'subtotal_paise': subtotalPaise,
         'discount_paise': discountPaise,
         'final_total_paise': finalTotalPaise,
@@ -822,7 +828,7 @@ class ShopRepository {
           'id': saleId,
           'orderNo': orderNo,
           'customerId': customer?.id,
-          'customerNameSnapshot': customer?.name,
+          'customerNameSnapshot': customerNameSnapshot,
           'subtotalPaise': subtotalPaise,
           'discountPaise': discountPaise,
           'finalTotalPaise': finalTotalPaise,
@@ -841,7 +847,7 @@ class ShopRepository {
       shopId: shop.id,
       orderNo: orderNo,
       customerId: customer?.id,
-      customerNameSnapshot: customer?.name,
+      customerNameSnapshot: customerNameSnapshot,
       subtotalPaise: subtotalPaise,
       discountPaise: discountPaise,
       finalTotalPaise: finalTotalPaise,

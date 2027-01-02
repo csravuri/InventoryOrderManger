@@ -60,37 +60,64 @@ class AppDrawer extends StatelessWidget {
                 ),
               ...appState.shops.map((shop) {
                 final selected = shop.id == appState.activeShop?.id;
-                return ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  selected: selected,
-                  selectedTileColor: AppTheme.primary.withValues(alpha: 0.08),
-                  leading: CircleAvatar(
-                    backgroundColor: selected
-                        ? AppTheme.primary
-                        : Colors.grey.shade200,
-                    foregroundColor: selected ? Colors.white : Colors.black87,
-                    child: Text(
-                      shop.code.isEmpty
-                          ? 'S'
-                          : shop.code.substring(0, shop.code.length.clamp(0, 2)),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Material(
+                    color: selected
+                        ? AppTheme.primary.withValues(alpha: 0.14)
+                        : Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: selected
+                            ? AppTheme.primary
+                            : Colors.grey.shade300,
+                        width: selected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      leading: CircleAvatar(
+                        backgroundColor: selected
+                            ? AppTheme.primary
+                            : Colors.grey.shade200,
+                        foregroundColor:
+                            selected ? Colors.white : Colors.black87,
+                        child: Text(
+                          shop.code.isEmpty
+                              ? 'S'
+                              : shop.code
+                                  .substring(0, shop.code.length.clamp(0, 2)),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        shop.name,
+                        style: TextStyle(
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600,
+                          color: selected ? AppTheme.primary : Colors.black87,
+                        ),
+                      ),
+                      subtitle: Text('${shop.code} · ${shop.role.toUpperCase()}'),
+                      trailing: selected
+                          ? const Icon(
+                              Icons.check_circle,
+                              color: AppTheme.primary,
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        Navigator.pop(context);
+                        Future.microtask(() => appState.switchShop(shop));
+                      },
                     ),
                   ),
-                  title: Text(
-                    shop.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text('${shop.code} · ${shop.role.toUpperCase()}'),
-                  trailing: selected
-                      ? const Icon(Icons.check_circle, color: AppTheme.primary)
-                      : null,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    Navigator.pop(context);
-                    Future.microtask(() => appState.switchShop(shop));
-                  },
                 );
               }),
               const Divider(height: 20),
