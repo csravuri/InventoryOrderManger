@@ -264,10 +264,18 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
   }
 
   Future<void> _setManualPrice(_CartLine line) async {
+    final breakdown = line.calc.matched
+        ? line.calc.lines
+            .map((b) => '${b.count}× ${b.label} @ ${formatInr(b.unitPackPricePaise)}')
+            .join(' + ')
+        : null;
     final res = await showDialog<int?>(
       context: context,
       builder: (_) => _ManualPriceDialog(
         itemName: line.itemSummary.item.name,
+        qtyLabel: '${line.enteredQty} ${line.uom.code}',
+        originalPaise: line.calc.totalPaise,
+        originalBreakdown: breakdown,
         initialPaise: line.manualPricePaise,
       ),
     );
@@ -1155,10 +1163,16 @@ class _QuickAddItemDialogState extends State<_QuickAddItemDialog> {
 class _ManualPriceDialog extends StatefulWidget {
   const _ManualPriceDialog({
     required this.itemName,
+    required this.qtyLabel,
+    this.originalPaise,
+    this.originalBreakdown,
     this.initialPaise,
   });
 
   final String itemName;
+  final String qtyLabel;
+  final int? originalPaise;
+  final String? originalBreakdown;
   final int? initialPaise;
 
   @override
@@ -1166,6 +1180,7 @@ class _ManualPriceDialog extends StatefulWidget {
 }
 
 class _ManualPriceDialogState extends State<_ManualPriceDialog> {
+  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _ctrl;
 
   @override
@@ -1184,26 +1199,97 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
     super.dispose();
   }
 
+  void _apply() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final paise = parseRupeesToPaise(_ctrl.text);
+    if (paise == null) return;
+    Navigator.pop(context, paise);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final hasOriginal = widget.originalPaise != null;
+    final isOverridden = widget.initialPaise != null;
+
     return AlertDialog(
-      title: Text('Manual price for ${widget.itemName}'),
-      content: TextField(
-        controller: _ctrl,
-        autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: const InputDecoration(
-          labelText: 'Total line price (₹)',
-          prefixText: '₹',
+      title: Text('Override price · ${widget.itemName}'),
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: hasOriginal
+                    ? AppTheme.primary.withValues(alpha: 0.08)
+                    : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hasOriginal
+                        ? 'Original price (${widget.qtyLabel}): ${formatInr(widget.originalPaise!)}'
+                        : 'No automatic pack price for ${widget.qtyLabel}.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: hasOriginal ? AppTheme.primary : Colors.grey.shade700,
+                    ),
+                  ),
+                  if (widget.originalBreakdown != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.originalBreakdown!,
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _ctrl,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _apply(),
+              decoration: InputDecoration(
+                labelText: 'New total price for ${widget.qtyLabel} (₹)',
+                prefixText: '₹',
+                hintText: hasOriginal
+                    ? paiseToInputString(widget.originalPaise!)
+                    : null,
+              ),
+              validator: (v) {
+                final raw = v?.trim() ?? '';
+                if (raw.isEmpty) return 'Enter a price.';
+                if (parseRupeesToPaise(raw) == null) {
+                  return 'Enter a valid amount.';
+                }
+                return null;
+              },
+            ),
+          ],
         ),
       ),
       actions: [
+        if (isOverridden && hasOriginal)
+          TextButton(
+            onPressed: () => Navigator.pop(context, -1),
+            child: const Text('Reset to Original'),
+          ),
         TextButton(
-          onPressed: () => Navigator.pop(context, -1),
-          child: const Text('Use Auto'),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, parseRupeesToPaise(_ctrl.text)),
+          onPressed: _apply,
           child: const Text('Apply'),
         ),
       ],
