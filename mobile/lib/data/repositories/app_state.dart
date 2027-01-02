@@ -37,8 +37,10 @@ class AppState extends ChangeNotifier {
   int pendingSyncCount = 0;
   String? lastSyncTime;
   String? lastSyncMessage;
+  bool lastSyncFailed = false;
   int shopDataRevision = 0;
 
+  final Set<String> _failedSyncShopIds = {};
   StreamSubscription<List<ConnectivityResult>>? _connSub;
   Timer? _autoSyncTimer;
 
@@ -58,7 +60,7 @@ class AppState extends ChangeNotifier {
       if (nowOnline != isOnline) {
         isOnline = nowOnline;
         notifyListeners();
-        if (nowOnline && pendingSyncCount > 0) {
+        if (nowOnline && (pendingSyncCount > 0 || lastSyncFailed)) {
           _scheduleAutoSync();
         }
       }
@@ -298,6 +300,7 @@ class AppState extends ChangeNotifier {
       await apiClient.deleteShop(shopId);
     }
     await repository.deleteLocalShops([shopId]);
+    _failedSyncShopIds.remove(shopId);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(AppPrefsKeys.lastSyncFor(shopId));
     shops = await repository.getShops(includeDemo: isDemoMode);
@@ -311,6 +314,7 @@ class AppState extends ChangeNotifier {
         await prefs.remove(AppPrefsKeys.activeShopId);
         pendingSyncCount = 0;
         lastSyncTime = null;
+        lastSyncFailed = _failedSyncShopIds.contains('__account__');
       }
       shopDataRevision++;
     }
@@ -350,11 +354,13 @@ class AppState extends ChangeNotifier {
     if (shop == null) {
       pendingSyncCount = 0;
       lastSyncTime = null;
+      lastSyncFailed = _failedSyncShopIds.contains('__account__');
       return;
     }
     pendingSyncCount = await repository.getPendingSyncCount(shop.id);
     final prefs = await SharedPreferences.getInstance();
     lastSyncTime = prefs.getString(AppPrefsKeys.lastSyncFor(shop.id));
+    lastSyncFailed = _failedSyncShopIds.contains(shop.id);
   }
 
   Future<void> syncNow() async {
@@ -384,10 +390,12 @@ class AppState extends ChangeNotifier {
         final remoteShops = await apiClient.fetchMyShops();
         await repository.syncCachedShopList(remoteShops);
         shops = remoteShops;
+        _failedSyncShopIds.remove('__account__');
         if (shops.isNotEmpty) {
           await _selectActiveShop(prefs);
           lastSyncMessage = 'Loaded ${shops.length} shop(s).';
         } else {
+          lastSyncFailed = false;
           lastSyncMessage = 'No shops found for your account yet.';
         }
         shopDataRevision++;
@@ -397,13 +405,22 @@ class AppState extends ChangeNotifier {
           shopId: shop.id,
           deviceId: deviceId,
         );
-        if (lastSyncMessage != null && lastSyncMessage!.contains('failed')) {
-          unawaited(ErrorLogService.instance.record('SyncResult', lastSyncMessage!));
+        final failed =
+            lastSyncMessage != null && lastSyncMessage!.contains('failed');
+        if (failed) {
+          _failedSyncShopIds.add(shop.id);
+          unawaited(
+            ErrorLogService.instance.record('SyncResult', lastSyncMessage!),
+          );
+        } else {
+          _failedSyncShopIds.remove(shop.id);
         }
         await _refreshShopSyncMeta();
         shopDataRevision++;
       }
     } catch (e, stack) {
+      _failedSyncShopIds.add(activeShop?.id ?? '__account__');
+      lastSyncFailed = true;
       lastSyncMessage = 'Sync failed: $e';
       unawaited(ErrorLogService.instance.record('SyncException', e, stack));
     } finally {
@@ -431,6 +448,8 @@ class AppState extends ChangeNotifier {
     pendingSyncCount = 0;
     lastSyncTime = null;
     lastSyncMessage = null;
+    _failedSyncShopIds.clear();
+    lastSyncFailed = false;
     notifyListeners();
   }
 }
