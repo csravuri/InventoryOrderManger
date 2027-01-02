@@ -42,10 +42,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (shop == null) return;
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
+    final endOfDay = startOfDay.add(const Duration(days: 1));
     final summary = await widget.appState.repository.getReportSummary(
       shopId: shop.id,
       from: startOfDay,
-      to: now,
+      to: endOfDay,
     );
     final items = await widget.appState.repository.getItemSummaries(shop.id);
     if (!mounted) return;

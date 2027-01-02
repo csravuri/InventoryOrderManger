@@ -1253,40 +1253,65 @@ class ShopRepository {
   // ---------------------------------------------------------------------------
   // Reports (computed locally so offline always works!)
   // ---------------------------------------------------------------------------
+  static bool isTimestampInRange(
+    String? iso, {
+    required DateTime fromUtc,
+    required DateTime toUtc,
+  }) {
+    if (iso == null || iso.isEmpty) return false;
+    final parsed = DateTime.tryParse(iso)?.toUtc();
+    if (parsed == null) return false;
+    return !parsed.isBefore(fromUtc) && parsed.isBefore(toUtc);
+  }
+
   Future<ReportSummary> getReportSummary({
     required String shopId,
     required DateTime from,
     required DateTime to,
   }) async {
     final db = await localDb.db;
-    final fromIso = from.toUtc().toIso8601String();
-    final toIso = to.toUtc().toIso8601String();
+    final fromUtc = from.toUtc();
+    final toUtc = to.toUtc();
 
-    final sales = await db.query(
+    final allSales = await db.query(
       'sales',
-      where: "shop_id = ? AND status = 'completed' AND sale_time >= ? AND sale_time <= ?",
-      whereArgs: [shopId, fromIso, toIso],
+      where: "shop_id = ? AND status = 'completed'",
+      whereArgs: [shopId],
+    );
+    final sales = allSales.where(
+      (s) => isTimestampInRange(
+        s['sale_time'] as String?,
+        fromUtc: fromUtc,
+        toUtc: toUtc,
+      ),
     );
     var gross = 0;
     var discount = 0;
     var net = 0;
     var saleCollected = 0;
+    var salesCount = 0;
     for (final s in sales) {
+      salesCount++;
       gross += s['subtotal_paise'] as int;
       discount += s['discount_paise'] as int;
       net += s['final_total_paise'] as int;
       saleCollected += s['collected_paise'] as int;
     }
 
-    final payments = await db.query(
+    final allPayments = await db.query(
       'payments',
-      where: "shop_id = ? AND status = 'posted' AND payment_time >= ? AND payment_time <= ?",
-      whereArgs: [shopId, fromIso, toIso],
+      where: "shop_id = ? AND status = 'posted'",
+      whereArgs: [shopId],
     );
-    final standaloneCollected = payments.fold<int>(
-      0,
-      (sum, p) => sum + (p['amount_paise'] as int),
-    );
+    final standaloneCollected = allPayments
+        .where(
+          (p) => isTimestampInRange(
+            p['payment_time'] as String?,
+            fromUtc: fromUtc,
+            toUtc: toUtc,
+          ),
+        )
+        .fold<int>(0, (sum, p) => sum + (p['amount_paise'] as int));
 
     final customers = await getCustomerSummaries(shopId);
     final totalOutstanding =
@@ -1306,7 +1331,7 @@ class ShopRepository {
     }
 
     return ReportSummary(
-      salesCount: sales.length,
+      salesCount: salesCount,
       grossSalesPaise: gross,
       discountPaise: discount,
       netSalesPaise: net,

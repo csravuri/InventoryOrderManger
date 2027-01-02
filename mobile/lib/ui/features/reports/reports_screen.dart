@@ -38,6 +38,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (shop == null) return;
     final now = DateTime.now();
     final startOfToday = DateTime(now.year, now.month, now.day);
+    final endOfToday = startOfToday.add(const Duration(days: 1));
     final from = _days == 1
         ? startOfToday
         : startOfToday.subtract(Duration(days: _days - 1));
@@ -45,7 +46,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final summary = await widget.appState.repository.getReportSummary(
       shopId: shop.id,
       from: from,
-      to: now,
+      to: endOfToday,
     );
     final items = await widget.appState.repository.getItemSummaries(
       shop.id,
