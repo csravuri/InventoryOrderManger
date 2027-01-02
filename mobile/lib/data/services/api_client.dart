@@ -68,7 +68,7 @@ class ApiClient {
     return raw.map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<Shop> createShop({
+  Future<({Shop shop, List<Uom> uoms})> createShop({
     required String name,
     required String code,
     String? orgName,
@@ -89,7 +89,13 @@ class ApiClient {
         )
         .timeout(AppTimeouts.authApi);
     final body = await _handle(res);
-    return Shop.fromJson(body['shop'] as Map<String, dynamic>);
+    final rawUoms = (body['uoms'] as List<dynamic>? ?? []);
+    return (
+      shop: Shop.fromJson(body['shop'] as Map<String, dynamic>),
+      uoms: rawUoms
+          .map((e) => Uom.fromMap(e as Map<String, dynamic>))
+          .toList(),
+    );
   }
 
   Future<List<ShopMember>> fetchMembers(String shopId) async {

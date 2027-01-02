@@ -58,7 +58,7 @@ meRouter.post("/v1/shops", async (req, res) => {
   const user = req.user!;
   try {
     const prisma = getPrisma();
-    const shop = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const existingOrg = await tx.organization.findFirst({
         where: { ownerUserId: user.id },
         select: { id: true },
@@ -107,13 +107,21 @@ meRouter.post("/v1/shops", async (req, res) => {
         skipDuplicates: true,
       });
 
+      const createdUoms = await tx.uom.findMany({
+        where: { shopId: createdShop.id },
+        orderBy: { code: "asc" },
+      });
+
       return {
-        ...toSnakeRow(createdShop as unknown as Record<string, unknown>),
-        role: "owner",
+        shop: {
+          ...toSnakeRow(createdShop as unknown as Record<string, unknown>),
+          role: "owner",
+        },
+        uoms: toSnakeRows(createdUoms as unknown as Array<Record<string, unknown>>),
       };
     });
 
-    res.status(201).json({ shop });
+    res.status(201).json(result);
   } catch (err) {
     const prismaErr = err as { code?: string; message?: string };
     const status = prismaErr.code === "P2002" ? 409 : 500;

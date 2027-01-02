@@ -349,12 +349,31 @@ async function applyEvent(
   switch (eventType) {
     case "UOM_UPSERT": {
       const d = uomSchema.parse(payload);
-      const existing = await tx.uom.findUnique({ where: { id: d.id }, select: { shopId: true } });
-      assertShopMatch(existing?.shopId, shopId, "UOM");
-      await tx.uom.upsert({
+      const existingById = await tx.uom.findUnique({
         where: { id: d.id },
-        create: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
-        update: { code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+        select: { shopId: true },
+      });
+      assertShopMatch(existingById?.shopId, shopId, "UOM");
+      if (existingById) {
+        await tx.uom.update({
+          where: { id: d.id },
+          data: { code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
+        });
+        return { id: d.id };
+      }
+      const existingByCode = await tx.uom.findUnique({
+        where: { shopId_code: { shopId, code: d.code } },
+        select: { id: true },
+      });
+      if (existingByCode) {
+        await tx.uom.update({
+          where: { id: existingByCode.id },
+          data: { name: d.name, isActive: d.isActive, updatedAt: now },
+        });
+        return { id: existingByCode.id };
+      }
+      await tx.uom.create({
+        data: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
       });
       return { id: d.id };
     }

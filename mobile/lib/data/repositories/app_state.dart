@@ -80,8 +80,8 @@ class AppState extends ChangeNotifier {
 
     initialized = true;
     notifyListeners();
-    if (pendingSyncCount > 0) {
-      _scheduleAutoSync();
+    if (pendingSyncCount > 0 || (activeShop != null && lastSyncTime == null)) {
+      _scheduleAutoSync(force: true);
     }
   }
 
@@ -183,10 +183,9 @@ class AppState extends ChangeNotifier {
       orElse: () => shops.first,
     );
     await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
-    await repository.seedDefaultUomsIfEmpty(
-      activeShop!.id,
-      queue: !isDemoMode,
-    );
+    if (isDemoMode || !AppConfig.isApiConfigured) {
+      await repository.seedDefaultUomsIfEmpty(activeShop!.id, queue: false);
+    }
     await _refreshShopSyncMeta();
   }
 
@@ -198,6 +197,9 @@ class AppState extends ChangeNotifier {
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
+    if (pendingSyncCount > 0 || lastSyncTime == null) {
+      _scheduleAutoSync(force: true);
+    }
   }
 
   Future<Shop> createShop({
@@ -219,14 +221,29 @@ class AppState extends ChangeNotifier {
       await repository.saveShops([created]);
       await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
     } else {
-      created = await apiClient.createShop(
+      final res = await apiClient.createShop(
         name: name.trim(),
         code: code.trim().toUpperCase(),
         phone: phone?.trim(),
         address: address?.trim(),
       );
+      created = res.shop;
       await repository.saveShops([created]);
-      await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
+      if (res.uoms.isNotEmpty) {
+        await repository.saveUoms(res.uoms);
+      } else if (isOnline) {
+        // Older API builds don't return default UOMs from POST /v1/shops;
+        // pull them immediately so local items never get random mismatched IDs.
+        try {
+          await repository.syncShop(
+            apiClient: apiClient,
+            shopId: created.id,
+            deviceId: deviceId,
+          );
+        } catch (e) {
+          lastSyncMessage = 'Shop created; pull UOMs failed: $e';
+        }
+      }
     }
     shops = await repository.getShops(includeDemo: isDemoMode);
     await switchShop(created);
@@ -237,12 +254,12 @@ class AppState extends ChangeNotifier {
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
-    if (pendingSyncCount > 0) {
-      _scheduleAutoSync();
+    if (pendingSyncCount > 0 || (activeShop != null && lastSyncTime == null)) {
+      _scheduleAutoSync(force: true);
     }
   }
 
-  void _scheduleAutoSync() {
+  void _scheduleAutoSync({bool force = false}) {
     if (!isAuthenticated ||
         isDemoMode ||
         !isOnline ||
@@ -252,7 +269,10 @@ class AppState extends ChangeNotifier {
     }
     _autoSyncTimer?.cancel();
     _autoSyncTimer = Timer(AppTimeouts.autoSyncDebounce, () {
-      if (!isSyncing && pendingSyncCount > 0 && isOnline && !isDemoMode) {
+      if (!isSyncing &&
+          (force || pendingSyncCount > 0) &&
+          isOnline &&
+          !isDemoMode) {
         unawaited(syncNow());
       }
     });

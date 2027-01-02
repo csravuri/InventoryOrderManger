@@ -245,6 +245,168 @@ class ShopRepository {
     }
   }
 
+  Future<void> saveUoms(List<Uom> uoms) async {
+    if (uoms.isEmpty) return;
+    final db = await localDb.db;
+    final byShop = <String, List<Map<String, dynamic>>>{};
+    for (final u in uoms) {
+      byShop.putIfAbsent(u.shopId, () => []).add({
+        'id': u.id,
+        'shop_id': u.shopId,
+        'code': u.code,
+        'name': u.name,
+        'is_active': u.isActive ? 1 : 0,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    await db.transaction((tx) async {
+      for (final entry in byShop.entries) {
+        await _reconcileUomsFromServer(tx, entry.key, entry.value);
+      }
+    });
+  }
+
+  /// Aligns local UOM IDs with canonical server UOM IDs matched by (shop_id, code).
+  /// Also remaps any local items, packs, lines, and queued sync payloads that
+  /// previously referenced a locally generated random UOM UUID.
+  Future<void> _reconcileUomsFromServer(
+    DatabaseExecutor tx,
+    String shopId,
+    List<dynamic> serverUoms,
+  ) async {
+    if (serverUoms.isEmpty) return;
+
+    final serverIdByCode = <String, String>{};
+    for (final raw in serverUoms) {
+      final r = raw as Map<String, dynamic>;
+      final code = (r['code'] as String?)?.toUpperCase();
+      final id = r['id'] as String?;
+      if (code != null && id != null) {
+        serverIdByCode[code] = id;
+      }
+    }
+
+    final localRows = await tx.query(
+      'uoms',
+      where: 'shop_id = ?',
+      whereArgs: [shopId],
+    );
+    final remap = <String, String>{};
+    for (final row in localRows) {
+      final localId = row['id'] as String;
+      final code = (row['code'] as String).toUpperCase();
+      final serverId = serverIdByCode[code];
+      if (serverId != null && serverId != localId) {
+        remap[localId] = serverId;
+      }
+    }
+
+    if (remap.isNotEmpty) {
+      for (final entry in remap.entries) {
+        final oldId = entry.key;
+        final newId = entry.value;
+        await tx.update(
+          'items',
+          {'base_uom_id': newId},
+          where: 'shop_id = ? AND base_uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'item_uom_conversions',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'item_price_packs',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'purchase_lines',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.update(
+          'sale_lines',
+          {'uom_id': newId},
+          where: 'shop_id = ? AND uom_id = ?',
+          whereArgs: [shopId, oldId],
+        );
+        await tx.delete(
+          'uoms',
+          where: 'id = ?',
+          whereArgs: [oldId],
+        );
+      }
+
+      final queuedRows = await tx.query(
+        'sync_queue',
+        where: "shop_id = ? AND status != 'synced'",
+        whereArgs: [shopId],
+      );
+      for (final q in queuedRows) {
+        final eventId = q['event_id'] as String;
+        final eventType = q['event_type'] as String;
+        var payloadJson = q['payload_json'] as String;
+
+        if (eventType == 'UOM_UPSERT') {
+          final decoded = jsonDecode(payloadJson) as Map<String, dynamic>;
+          final code = (decoded['code'] as String?)?.toUpperCase();
+          if (code != null && serverIdByCode.containsKey(code)) {
+            await tx.update(
+              'sync_queue',
+              {'status': 'synced', 'last_error': null},
+              where: 'event_id = ?',
+              whereArgs: [eventId],
+            );
+            continue;
+          }
+        }
+
+        var changed = false;
+        for (final entry in remap.entries) {
+          if (payloadJson.contains(entry.key)) {
+            payloadJson = payloadJson.replaceAll(entry.key, entry.value);
+            changed = true;
+          }
+        }
+        if (changed) {
+          await tx.update(
+            'sync_queue',
+            {
+              'payload_json': payloadJson,
+              'status': 'pending',
+              'last_error': null,
+            },
+            where: 'event_id = ?',
+            whereArgs: [eventId],
+          );
+        }
+      }
+    }
+
+    for (final raw in serverUoms) {
+      final r = raw as Map<String, dynamic>;
+      final isActiveVal = r['is_active'];
+      final isActiveInt = isActiveVal is bool ? (isActiveVal ? 1 : 0) : (isActiveVal as int? ?? 1);
+      await tx.insert(
+        'uoms',
+        {
+          'id': r['id'],
+          'shop_id': r['shop_id'],
+          'code': r['code'],
+          'name': r['name'],
+          'is_active': isActiveInt,
+          'updated_at': r['updated_at'],
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
   Future<void> upsertUom(Uom uom, {bool queue = true}) async {
     final db = await localDb.db;
     await db.transaction((tx) async {
@@ -1386,6 +1548,30 @@ class ShopRepository {
   }) async {
     final db = await localDb.db;
     final prefs = await SharedPreferences.getInstance();
+    final lastKey = AppPrefsKeys.lastSyncFor(shopId);
+    final sinceIso = prefs.getString(lastKey);
+
+    // 0. Reconcile server UOM IDs before pushing so items/packs/sales never
+    //    fail foreign-key checks against locally generated random UOM UUIDs.
+    final dupUoms = await db.rawQuery(
+      'SELECT code FROM uoms WHERE shop_id = ? GROUP BY code HAVING COUNT(*) > 1',
+      [shopId],
+    );
+    final errEvents = await db.rawQuery(
+      "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status = 'error'",
+      [shopId],
+    );
+    final hasErrorEvents = ((errEvents.first['cnt'] as int?) ?? 0) > 0;
+    if (sinceIso == null || dupUoms.isNotEmpty || hasErrorEvents) {
+      final prePull = await apiClient.pullChanges(shopId: shopId);
+      final preData = prePull['data'] as Map<String, dynamic>? ?? {};
+      final preUoms = preData['uoms'] as List<dynamic>? ?? [];
+      if (preUoms.isNotEmpty) {
+        await db.transaction((tx) async {
+          await _reconcileUomsFromServer(tx, shopId, preUoms);
+        });
+      }
+    }
 
     // 1. Push pending events in order.
     final pendingRows = await db.query(
@@ -1398,6 +1584,7 @@ class ShopRepository {
 
     var appliedCount = 0;
     var errorCount = 0;
+    String? firstError;
 
     if (pendingRows.isNotEmpty) {
       final events = pendingRows
@@ -1430,17 +1617,17 @@ class ShopRepository {
           );
         } else {
           errorCount++;
+          final errMsg = (r['error'] as String?) ?? 'Unknown error';
+          firstError ??= errMsg;
           await db.rawUpdate(
             "UPDATE sync_queue SET status = 'error', retry_count = retry_count + 1, last_error = ? WHERE event_id = ?",
-            [r['error'] ?? 'Unknown error', eventId],
+            [errMsg, eventId],
           );
         }
       }
     }
 
     // 2. Pull latest server changes incrementally.
-    final lastKey = AppPrefsKeys.lastSyncFor(shopId);
-    final sinceIso = prefs.getString(lastKey);
     final pullResp = await apiClient.pullChanges(shopId: shopId, sinceIso: sinceIso);
     final data = pullResp['data'] as Map<String, dynamic>? ?? {};
     final serverTime = pullResp['serverTime'] as String?;
@@ -1460,14 +1647,11 @@ class ShopRepository {
         }
       }
 
-      await upsertRows('uoms', data['uoms'] as List<dynamic>? ?? [], (r) => {
-            'id': r['id'],
-            'shop_id': r['shop_id'],
-            'code': r['code'],
-            'name': r['name'],
-            'is_active': (r['is_active'] as bool? ?? true) ? 1 : 0,
-            'updated_at': r['updated_at'],
-          });
+      await _reconcileUomsFromServer(
+        tx,
+        shopId,
+        data['uoms'] as List<dynamic>? ?? [],
+      );
       await upsertRows('items', data['items'] as List<dynamic>? ?? [], (r) => {
             'id': r['id'],
             'shop_id': r['shop_id'],
@@ -1654,7 +1838,7 @@ class ShopRepository {
     }
 
     return errorCount > 0
-        ? 'Synced $appliedCount event(s), $errorCount failed (will retry).'
+        ? 'Synced $appliedCount, $errorCount failed${firstError != null ? ': $firstError' : '.'}'
         : 'Synced $appliedCount event(s).';
   }
 
