@@ -23,6 +23,19 @@ class ApiClient {
 
   String get _base => AppConfig.normalizedApiBaseUrl;
 
+  Uri _uri(String path, [Map<String, String>? queryParameters]) {
+    if (!AppConfig.isApiConfigured) {
+      throw ApiException(
+        0,
+        'API URL is missing or invalid. Run with --dart-define=API_BASE_URL=https://iomanager.ineedpg.in',
+      );
+    }
+    final parsed = Uri.parse('$_base$path');
+    return queryParameters != null
+        ? parsed.replace(queryParameters: queryParameters)
+        : parsed;
+  }
+
   Map<String, String> _headers() {
     final token = accessTokenProvider();
     if (token == null || token.isEmpty) {
@@ -50,7 +63,7 @@ class ApiClient {
 
   Future<List<Shop>> fetchMyShops() async {
     final res = await _client
-        .get(Uri.parse('$_base/v1/me'), headers: _headers())
+        .get(_uri('/v1/me'), headers: _headers())
         .timeout(const Duration(seconds: 65));
     final body = await _handle(res);
     final raw = (body['shops'] as List<dynamic>? ?? []);
@@ -66,7 +79,7 @@ class ApiClient {
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops'),
+          _uri('/v1/shops'),
           headers: _headers(),
           body: jsonEncode({
             'name': name,
@@ -84,7 +97,7 @@ class ApiClient {
   Future<List<ShopMember>> fetchMembers(String shopId) async {
     final res = await _client
         .get(
-          Uri.parse('$_base/v1/shops/$shopId/members'),
+          _uri('/v1/shops/$shopId/members'),
           headers: _headers(),
         )
         .timeout(const Duration(seconds: 45));
@@ -103,7 +116,7 @@ class ApiClient {
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops/$shopId/members'),
+          _uri('/v1/shops/$shopId/members'),
           headers: _headers(),
           body: jsonEncode({
             'phone': phone,
@@ -124,7 +137,7 @@ class ApiClient {
   }) async {
     final res = await _client
         .post(
-          Uri.parse('$_base/v1/shops/$shopId/sync/push'),
+          _uri('/v1/shops/$shopId/sync/push'),
           headers: _headers(),
           body: jsonEncode({
             'deviceId': deviceId,
@@ -139,8 +152,9 @@ class ApiClient {
     required String shopId,
     String? sinceIso,
   }) async {
-    final uri = Uri.parse('$_base/v1/shops/$shopId/sync/pull').replace(
-      queryParameters: sinceIso != null ? {'since': sinceIso} : null,
+    final uri = _uri(
+      '/v1/shops/$shopId/sync/pull',
+      sinceIso != null ? {'since': sinceIso} : null,
     );
     final res = await _client
         .get(uri, headers: _headers())
