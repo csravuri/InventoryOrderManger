@@ -273,7 +273,8 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
       context: context,
       builder: (_) => _ManualPriceDialog(
         itemName: line.itemSummary.item.name,
-        qtyLabel: '${line.enteredQty} ${line.uom.code}',
+        qty: line.enteredQty,
+        uomCode: line.uom.code,
         originalPaise: line.calc.totalPaise,
         originalBreakdown: breakdown,
         initialPaise: line.manualPricePaise,
@@ -1163,14 +1164,16 @@ class _QuickAddItemDialogState extends State<_QuickAddItemDialog> {
 class _ManualPriceDialog extends StatefulWidget {
   const _ManualPriceDialog({
     required this.itemName,
-    required this.qtyLabel,
+    required this.qty,
+    required this.uomCode,
     this.originalPaise,
     this.originalBreakdown,
     this.initialPaise,
   });
 
   final String itemName;
-  final String qtyLabel;
+  final int qty;
+  final String uomCode;
   final int? originalPaise;
   final String? originalBreakdown;
   final int? initialPaise;
@@ -1182,6 +1185,9 @@ class _ManualPriceDialog extends StatefulWidget {
 class _ManualPriceDialogState extends State<_ManualPriceDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _ctrl;
+  bool _perUnit = false;
+
+  String get _qtyLabel => '${widget.qty} ${widget.uomCode}';
 
   @override
   void initState() {
@@ -1199,83 +1205,151 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
     super.dispose();
   }
 
+  void _switchMode(bool perUnit) {
+    if (_perUnit == perUnit) return;
+    final currentPaise = parseRupeesToPaise(_ctrl.text);
+    setState(() {
+      _perUnit = perUnit;
+      if (currentPaise != null) {
+        final converted = perUnit
+            ? (currentPaise / widget.qty).round()
+            : currentPaise * widget.qty;
+        _ctrl.text = paiseToInputString(converted);
+        _ctrl.selection = TextSelection.collapsed(offset: _ctrl.text.length);
+      }
+    });
+  }
+
   void _apply() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final paise = parseRupeesToPaise(_ctrl.text);
     if (paise == null) return;
-    Navigator.pop(context, paise);
+    final totalPaise = _perUnit ? paise * widget.qty : paise;
+    Navigator.pop(context, totalPaise);
   }
 
   @override
   Widget build(BuildContext context) {
     final hasOriginal = widget.originalPaise != null;
     final isOverridden = widget.initialPaise != null;
+    final showToggle = widget.qty > 1;
+    final originalUnitPaise =
+        hasOriginal ? (widget.originalPaise! / widget.qty).round() : null;
+    final enteredPaise = parseRupeesToPaise(_ctrl.text);
+    final previewText = (!showToggle || enteredPaise == null)
+        ? null
+        : (_perUnit
+            ? 'Total for $_qtyLabel: ${formatInr(enteredPaise * widget.qty)}'
+            : 'Per 1 ${widget.uomCode}: ${formatInr((enteredPaise / widget.qty).round())}');
 
     return AlertDialog(
       title: Text('Override price · ${widget.itemName}'),
       content: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: hasOriginal
-                    ? AppTheme.primary.withValues(alpha: 0.08)
-                    : Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    hasOriginal
-                        ? 'Original price (${widget.qtyLabel}): ${formatInr(widget.originalPaise!)}'
-                        : 'No automatic pack price for ${widget.qtyLabel}.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: hasOriginal ? AppTheme.primary : Colors.grey.shade700,
-                    ),
-                  ),
-                  if (widget.originalBreakdown != null) ...[
-                    const SizedBox(height: 2),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: hasOriginal
+                      ? AppTheme.primary.withValues(alpha: 0.08)
+                      : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      widget.originalBreakdown!,
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      hasOriginal
+                          ? 'Original ($_qtyLabel): ${formatInr(widget.originalPaise!)}${showToggle && originalUnitPaise != null ? '  (${formatInr(originalUnitPaise)}/${widget.uomCode})' : ''}'
+                          : 'No automatic pack price for $_qtyLabel.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: hasOriginal
+                            ? AppTheme.primary
+                            : Colors.grey.shade700,
+                      ),
+                    ),
+                    if (widget.originalBreakdown != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.originalBreakdown!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (showToggle) ...[
+                const SizedBox(height: 12),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: false,
+                      label: Text('Total ($_qtyLabel)'),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      label: Text('Per ${widget.uomCode}'),
                     ),
                   ],
-                ],
+                  selected: {_perUnit},
+                  onSelectionChanged: (sel) => _switchMode(sel.first),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _ctrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setState(() {}),
+                onFieldSubmitted: (_) => _apply(),
+                decoration: InputDecoration(
+                  labelText: _perUnit
+                      ? 'Price per 1 ${widget.uomCode} (₹)'
+                      : 'Total price for $_qtyLabel (₹)',
+                  prefixText: '₹',
+                  hintText: hasOriginal
+                      ? paiseToInputString(
+                          _perUnit
+                              ? originalUnitPaise!
+                              : widget.originalPaise!,
+                        )
+                      : null,
+                ),
+                validator: (v) {
+                  final raw = v?.trim() ?? '';
+                  if (raw.isEmpty) return 'Enter a price.';
+                  if (parseRupeesToPaise(raw) == null) {
+                    return 'Enter a valid amount.';
+                  }
+                  return null;
+                },
               ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _ctrl,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _apply(),
-              decoration: InputDecoration(
-                labelText: 'New total price for ${widget.qtyLabel} (₹)',
-                prefixText: '₹',
-                hintText: hasOriginal
-                    ? paiseToInputString(widget.originalPaise!)
-                    : null,
-              ),
-              validator: (v) {
-                final raw = v?.trim() ?? '';
-                if (raw.isEmpty) return 'Enter a price.';
-                if (parseRupeesToPaise(raw) == null) {
-                  return 'Enter a valid amount.';
-                }
-                return null;
-              },
-            ),
-          ],
+              if (previewText != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  previewText,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
       actions: [
