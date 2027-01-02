@@ -93,7 +93,7 @@ class ApiClient {
     return (
       shop: Shop.fromJson(body['shop'] as Map<String, dynamic>),
       uoms: rawUoms
-          .map((e) => Uom.fromMap(e as Map<String, dynamic>))
+          .map((e) => Uom.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }

@@ -118,4 +118,14 @@ class Uom {
         name: map['name'] as String,
         isActive: (map['is_active'] as int? ?? 1) == 1,
       );
+
+  factory Uom.fromJson(Map<String, dynamic> json) => Uom(
+        id: json['id'] as String,
+        shopId: json['shop_id'] as String,
+        code: json['code'] as String,
+        name: json['name'] as String,
+        isActive: json['is_active'] is bool
+            ? json['is_active'] as bool
+            : (json['is_active'] as int? ?? 1) == 1,
+      );
 }
