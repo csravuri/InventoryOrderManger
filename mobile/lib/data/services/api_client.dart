@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/app_config.dart';
+import '../../core/app_constants.dart';
 import '../../domain/models/shop_models.dart';
 
 class ApiException implements Exception {
@@ -25,10 +26,7 @@ class ApiClient {
 
   Uri _uri(String path, [Map<String, String>? queryParameters]) {
     if (!AppConfig.isApiConfigured) {
-      throw ApiException(
-        0,
-        'API URL is missing or invalid. Run with --dart-define=API_BASE_URL=https://iomanager.ineedpg.in',
-      );
+      throw ApiException(0, AppStrings.missingApiUrlError);
     }
     final parsed = Uri.parse('$_base$path');
     return queryParameters != null
@@ -64,7 +62,7 @@ class ApiClient {
   Future<List<Shop>> fetchMyShops() async {
     final res = await _client
         .get(_uri('/v1/me'), headers: _headers())
-        .timeout(const Duration(seconds: 65));
+        .timeout(AppTimeouts.authApi);
     final body = await _handle(res);
     final raw = (body['shops'] as List<dynamic>? ?? []);
     return raw.map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
@@ -89,7 +87,7 @@ class ApiClient {
             if (address != null && address.isNotEmpty) 'address': address,
           }),
         )
-        .timeout(const Duration(seconds: 65));
+        .timeout(AppTimeouts.authApi);
     final body = await _handle(res);
     return Shop.fromJson(body['shop'] as Map<String, dynamic>);
   }
@@ -100,7 +98,7 @@ class ApiClient {
           _uri('/v1/shops/$shopId/members'),
           headers: _headers(),
         )
-        .timeout(const Duration(seconds: 45));
+        .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     final raw = (body['members'] as List<dynamic>? ?? []);
     return raw
@@ -125,7 +123,7 @@ class ApiClient {
               'displayName': displayName,
           }),
         )
-        .timeout(const Duration(seconds: 45));
+        .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     return ShopMember.fromJson(body['member'] as Map<String, dynamic>);
   }
@@ -144,7 +142,7 @@ class ApiClient {
             'events': events,
           }),
         )
-        .timeout(const Duration(seconds: 75));
+        .timeout(AppTimeouts.syncApi);
     return _handle(res);
   }
 
@@ -158,7 +156,7 @@ class ApiClient {
     );
     final res = await _client
         .get(uri, headers: _headers())
-        .timeout(const Duration(seconds: 75));
+        .timeout(AppTimeouts.syncApi);
     return _handle(res);
   }
 }

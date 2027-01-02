@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/app_constants.dart';
 import '../../core/formatters.dart';
 import '../../domain/models/customer_models.dart';
 import '../../domain/models/item_models.dart';
@@ -1407,7 +1408,7 @@ class ShopRepository {
     }
 
     // 2. Pull latest server changes incrementally.
-    final lastKey = 'last_sync_$shopId';
+    final lastKey = AppPrefsKeys.lastSyncFor(shopId);
     final sinceIso = prefs.getString(lastKey);
     final pullResp = await apiClient.pullChanges(shopId: shopId, sinceIso: sinceIso);
     final data = pullResp['data'] as Map<String, dynamic>? ?? {};

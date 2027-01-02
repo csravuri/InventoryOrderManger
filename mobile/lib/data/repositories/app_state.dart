@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/app_config.dart';
+import '../../core/app_constants.dart';
 import '../../core/country_codes.dart';
 import '../../domain/models/shop_models.dart';
 import '../services/api_client.dart';
@@ -41,10 +42,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    var savedDevice = prefs.getString('device_id');
+    var savedDevice = prefs.getString(AppPrefsKeys.deviceId);
     if (savedDevice == null || savedDevice.isEmpty) {
       savedDevice = const Uuid().v4();
-      await prefs.setString('device_id', savedDevice);
+      await prefs.setString(AppPrefsKeys.deviceId, savedDevice);
     }
     deviceId = savedDevice;
 
@@ -58,7 +59,7 @@ class AppState extends ChangeNotifier {
       }
     });
 
-    final demoSaved = prefs.getBool('demo_mode') ?? false;
+    final demoSaved = prefs.getBool(AppPrefsKeys.demoMode) ?? false;
     if (demoSaved) {
       await _activateDemo(prefs);
     } else if (AppConfig.isSupabaseConfigured) {
@@ -85,7 +86,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> enterDemoMode() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', true);
+    await prefs.setBool(AppPrefsKeys.demoMode, true);
     await _activateDemo(prefs);
     notifyListeners();
   }
@@ -93,9 +94,9 @@ class AppState extends ChangeNotifier {
   Future<void> _activateDemo(SharedPreferences prefs) async {
     isDemoMode = true;
     isAuthenticated = true;
-    userPhone = 'Demo Mode (+91)';
+    userPhone = '${AppStrings.demoModeLabel} (${defaultCountry.dialCode})';
     shops = await repository.seedOfflineDemoShops();
-    final savedShopId = prefs.getString('active_shop_id');
+    final savedShopId = prefs.getString(AppPrefsKeys.activeShopId);
     activeShop = shops.firstWhere(
       (s) => s.id == savedShopId,
       orElse: () => shops.first,
@@ -134,7 +135,7 @@ class AppState extends ChangeNotifier {
       throw Exception('Invalid or expired OTP. Please try again.');
     }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', false);
+    await prefs.setBool(AppPrefsKeys.demoMode, false);
     isDemoMode = false;
     isAuthenticated = true;
     final rawPhone = res.user?.phone ?? e164Phone;
@@ -146,9 +147,9 @@ class AppState extends ChangeNotifier {
   Future<void> _loadShopsFromCacheAndServer(SharedPreferences prefs) async {
     // Always purge demo shops before loading a real user's shops.
     await repository.clearDemoData();
-    final savedShopId = prefs.getString('active_shop_id');
+    final savedShopId = prefs.getString(AppPrefsKeys.activeShopId);
     if (ShopRepository.isDemoShopId(savedShopId)) {
-      await prefs.remove('active_shop_id');
+      await prefs.remove(AppPrefsKeys.activeShopId);
     }
 
     shops = await repository.getShops(includeDemo: false);
@@ -162,12 +163,12 @@ class AppState extends ChangeNotifier {
       }
     }
     if (shops.isNotEmpty) {
-      final currentSavedId = prefs.getString('active_shop_id');
+      final currentSavedId = prefs.getString(AppPrefsKeys.activeShopId);
       activeShop = shops.firstWhere(
         (s) => s.id == currentSavedId,
         orElse: () => shops.first,
       );
-      await prefs.setString('active_shop_id', activeShop!.id);
+      await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
       await repository.seedDefaultUomsIfEmpty(
         activeShop!.id,
         queue: !isDemoMode,
@@ -183,7 +184,7 @@ class AppState extends ChangeNotifier {
     if (activeShop?.id == shop.id) return;
     activeShop = shop;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('active_shop_id', shop.id);
+    await prefs.setString(AppPrefsKeys.activeShopId, shop.id);
     await _refreshShopSyncMeta();
     shopDataRevision++;
     notifyListeners();
@@ -237,7 +238,7 @@ class AppState extends ChangeNotifier {
     }
     pendingSyncCount = await repository.getPendingSyncCount(shop.id);
     final prefs = await SharedPreferences.getInstance();
-    lastSyncTime = prefs.getString('last_sync_${shop.id}');
+    lastSyncTime = prefs.getString(AppPrefsKeys.lastSyncFor(shop.id));
   }
 
   Future<void> syncNow() async {
@@ -279,13 +280,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> signOut() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('demo_mode', false);
+    await prefs.setBool(AppPrefsKeys.demoMode, false);
     if (AppConfig.isSupabaseConfigured && !isDemoMode) {
       await Supabase.instance.client.auth.signOut();
     }
     await repository.clearDemoData();
-    if (ShopRepository.isDemoShopId(prefs.getString('active_shop_id'))) {
-      await prefs.remove('active_shop_id');
+    if (ShopRepository.isDemoShopId(prefs.getString(AppPrefsKeys.activeShopId))) {
+      await prefs.remove(AppPrefsKeys.activeShopId);
     }
     isDemoMode = false;
     isAuthenticated = false;

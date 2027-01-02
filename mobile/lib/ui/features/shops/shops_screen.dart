@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/app_constants.dart';
 import '../../../core/country_codes.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/shop_models.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_input_field.dart';
 
 class ShopsScreen extends StatefulWidget {
   const ShopsScreen({super.key, required this.appState});
@@ -251,7 +253,7 @@ class _CreateShopDialogState extends State<_CreateShopDialog> {
               TextFormField(
                 controller: _nameCtrl,
                 autofocus: true,
-                maxLength: 100,
+                maxLength: AppLimits.shopNameMax,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   labelText: 'Shop Name *',
@@ -261,14 +263,16 @@ class _CreateShopDialogState extends State<_CreateShopDialog> {
                 validator: (v) {
                   final val = v?.trim() ?? '';
                   if (val.isEmpty) return 'Shop name is required.';
-                  if (val.length < 2) return 'Enter at least 2 characters.';
+                  if (val.length < AppLimits.shopNameMin) {
+                    return 'Enter at least ${AppLimits.shopNameMin} characters.';
+                  }
                   return null;
                 },
               ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _codeCtrl,
-                maxLength: 16,
+                maxLength: AppLimits.shopCodeMax,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.next,
                 inputFormatters: [
@@ -283,37 +287,18 @@ class _CreateShopDialogState extends State<_CreateShopDialog> {
                 validator: (v) {
                   final val = v?.trim() ?? '';
                   if (val.isEmpty) return 'Short code is required.';
-                  if (val.length > 16) return 'Max 16 characters.';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(CountryOption.india.nationalLength),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Phone (optional)',
-                  prefixText: '+91  ',
-                  hintText: '9876543210',
-                ),
-                validator: (v) {
-                  final val = v?.trim() ?? '';
-                  if (val.isEmpty) return null;
-                  if (normalizePhoneToE164(val) == null) {
-                    return 'Enter a valid 10-digit number.';
+                  if (val.length > AppLimits.shopCodeMax) {
+                    return 'Max ${AppLimits.shopCodeMax} characters.';
                   }
                   return null;
                 },
               ),
               const SizedBox(height: 10),
+              PhoneInputField(controller: _phoneCtrl),
+              const SizedBox(height: 10),
               TextFormField(
                 controller: _addrCtrl,
-                maxLength: 300,
+                maxLength: AppLimits.addressMax,
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (_) => _submit(),
                 decoration: const InputDecoration(
@@ -348,10 +333,10 @@ class _AddMemberDialog extends StatefulWidget {
 }
 
 class _AddMemberDialogState extends State<_AddMemberDialog> {
+  final _formKey = GlobalKey<FormState>();
   final _phoneCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   String _role = 'worker';
-  String? _error;
 
   @override
   void dispose() {
@@ -360,58 +345,59 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final normalized = normalizePhoneToE164(_phoneCtrl.text);
+    if (normalized == null) return;
+    Navigator.pop(context, (
+      phone: normalized,
+      role: _role,
+      displayName: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text('Add Member to ${widget.shopName}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InputDecorator(
-            decoration: const InputDecoration(
-              labelText: 'Country',
-              isDense: true,
-              suffixIcon: Icon(Icons.lock_outline, size: 16),
-            ),
-            child: const Text(
-              '🇮🇳  India (+91)',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _phoneCtrl,
-            keyboardType: TextInputType.phone,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(CountryOption.india.nationalLength),
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const LockedCountryField(isDense: true),
+              const SizedBox(height: 10),
+              PhoneInputField(
+                controller: _phoneCtrl,
+                required: true,
+                autofocus: true,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _nameCtrl,
+                maxLength: 80,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                decoration: const InputDecoration(
+                  labelText: 'Name (optional)',
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _role,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'worker', child: Text('Worker')),
+                  DropdownMenuItem(value: 'owner', child: Text('Owner')),
+                ],
+                onChanged: (v) => setState(() => _role = v ?? 'worker'),
+              ),
             ],
-            decoration: const InputDecoration(
-              labelText: 'Mobile Number *',
-              prefixText: '+91  ',
-              hintText: '9876543210',
-            ),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _nameCtrl,
-            decoration: const InputDecoration(labelText: 'Name (optional)'),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _role,
-            decoration: const InputDecoration(labelText: 'Role'),
-            items: const [
-              DropdownMenuItem(value: 'worker', child: Text('Worker')),
-              DropdownMenuItem(value: 'owner', child: Text('Owner')),
-            ],
-            onChanged: (v) => setState(() => _role = v ?? 'worker'),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: AppTheme.danger, fontSize: 12)),
-          ],
-        ],
+        ),
       ),
       actions: [
         TextButton(
@@ -419,18 +405,7 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            final normalized = normalizePhoneToE164(_phoneCtrl.text);
-            if (normalized == null) {
-              setState(() => _error = 'Enter a valid 10-digit Indian mobile number.');
-              return;
-            }
-            Navigator.pop(context, (
-              phone: normalized,
-              role: _role,
-              displayName: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
-            ));
-          },
+          onPressed: _submit,
           child: const Text('Add'),
         ),
       ],

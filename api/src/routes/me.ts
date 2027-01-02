@@ -1,5 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
+import {
+  DEFAULT_COUNTRY_DIAL_DIGITS,
+  DEFAULT_NATIONAL_PHONE_LENGTH,
+  DEFAULT_UOMS,
+  FIELD_LIMITS,
+} from "../domain/constants.js";
 import { getPrisma, toSnakeRow, toSnakeRows } from "../lib/prisma.js";
 import { getSupabaseAdmin } from "../lib/supabase.js";
 import { requireAuth, requireShopMember, requireShopOwner } from "../middleware/auth.js";
@@ -7,18 +13,6 @@ import { requireAuth, requireShopMember, requireShopOwner } from "../middleware/
 export const meRouter = Router();
 
 meRouter.use(requireAuth);
-
-const DEFAULT_UOMS = [
-  { code: "PCS", name: "Piece" },
-  { code: "DOZ", name: "Dozen" },
-  { code: "PKT", name: "Packet" },
-  { code: "BOX", name: "Box" },
-  { code: "SET", name: "Set" },
-  { code: "KG", name: "Kilogram" },
-  { code: "GM", name: "Gram" },
-  { code: "MTR", name: "Meter" },
-  { code: "ROLL", name: "Roll" },
-];
 
 meRouter.get("/v1/me", async (req, res, next) => {
   try {
@@ -46,12 +40,12 @@ meRouter.get("/v1/me", async (req, res, next) => {
 });
 
 const createShopSchema = z.object({
-  orgName: z.string().trim().min(1).max(100).optional(),
-  name: z.string().trim().min(1).max(100),
-  code: z.string().trim().min(1).max(16).toUpperCase(),
-  phone: z.string().trim().max(30).optional().nullable(),
-  address: z.string().trim().max(300).optional().nullable(),
-  displayName: z.string().trim().max(80).optional().nullable(),
+  orgName: z.string().trim().min(1).max(FIELD_LIMITS.shopNameMax).optional(),
+  name: z.string().trim().min(1).max(FIELD_LIMITS.shopNameMax),
+  code: z.string().trim().min(1).max(FIELD_LIMITS.codeMax).toUpperCase(),
+  phone: z.string().trim().max(FIELD_LIMITS.phoneMax).optional().nullable(),
+  address: z.string().trim().max(FIELD_LIMITS.addressMax).optional().nullable(),
+  displayName: z.string().trim().max(FIELD_LIMITS.displayNameMax).optional().nullable(),
 });
 
 meRouter.post("/v1/shops", async (req, res) => {
@@ -150,8 +144,8 @@ meRouter.get("/v1/shops/:shopId/members", requireShopMember, async (req, res, ne
 
 function normalizePhoneDigits(raw: string): string {
   const digits = raw.replace(/\D/g, "");
-  if (digits.length === 10) {
-    return `91${digits}`;
+  if (digits.length === DEFAULT_NATIONAL_PHONE_LENGTH) {
+    return `${DEFAULT_COUNTRY_DIAL_DIGITS}${digits}`;
   }
   return digits;
 }
@@ -163,9 +157,9 @@ function formatUserLabel(phone?: string): string | undefined {
 }
 
 const addMemberSchema = z.object({
-  phone: z.string().trim().min(10).max(20),
+  phone: z.string().trim().min(FIELD_LIMITS.phoneMin).max(FIELD_LIMITS.memberPhoneMax),
   role: z.enum(["owner", "worker"]).default("worker"),
-  displayName: z.string().trim().max(80).optional(),
+  displayName: z.string().trim().max(FIELD_LIMITS.displayNameMax).optional(),
 });
 
 meRouter.post(

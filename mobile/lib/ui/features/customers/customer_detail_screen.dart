@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/customer_models.dart';
@@ -234,7 +235,7 @@ class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
             const SizedBox(height: 10),
             TextFormField(
               controller: _noteCtrl,
-              maxLength: 500,
+              maxLength: AppLimits.notesMax,
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => _submit(),
               decoration: const InputDecoration(

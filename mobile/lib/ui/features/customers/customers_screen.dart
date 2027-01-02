@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/app_constants.dart';
 import '../../../core/country_codes.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../domain/models/customer_models.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_input_field.dart';
 import 'customer_detail_screen.dart';
 
 class CustomersScreen extends StatefulWidget {
@@ -204,7 +205,7 @@ class _NewCustomerDialogState extends State<_NewCustomerDialog> {
               TextFormField(
                 controller: _nameCtrl,
                 autofocus: true,
-                maxLength: 120,
+                maxLength: AppLimits.customerNameMax,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   labelText: 'Customer Name *',
@@ -214,32 +215,11 @@ class _NewCustomerDialogState extends State<_NewCustomerDialog> {
                     (v?.trim().isEmpty ?? true) ? 'Customer name is required.' : null,
               ),
               const SizedBox(height: 10),
-              TextFormField(
-                controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(CountryOption.india.nationalLength),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Phone (optional)',
-                  prefixText: '+91  ',
-                  hintText: '9876543210',
-                ),
-                validator: (v) {
-                  final val = v?.trim() ?? '';
-                  if (val.isEmpty) return null;
-                  if (normalizePhoneToE164(val) == null) {
-                    return 'Enter a valid 10-digit number.';
-                  }
-                  return null;
-                },
-              ),
+              PhoneInputField(controller: _phoneCtrl),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _addrCtrl,
-                maxLength: 300,
+                maxLength: AppLimits.addressMax,
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (_) => _submit(),
                 decoration: const InputDecoration(

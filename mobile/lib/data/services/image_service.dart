@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/app_config.dart';
+import '../../core/app_constants.dart';
 
 class ImageService {
   final _picker = ImagePicker();
@@ -34,12 +35,12 @@ class ImageService {
     try {
       final storagePath = '$shopId/$itemId.jpg';
       final client = Supabase.instance.client;
-      await client.storage.from('item-images').upload(
+      await client.storage.from(AppStorage.itemImagesBucket).upload(
             storagePath,
             file,
             fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
           );
-      return client.storage.from('item-images').getPublicUrl(storagePath);
+      return client.storage.from(AppStorage.itemImagesBucket).getPublicUrl(storagePath);
     } catch (_) {
       // Offline fallback — keep local file path so item save never fails.
       return file.path;
