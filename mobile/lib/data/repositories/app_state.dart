@@ -144,22 +144,30 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _loadShopsFromCacheAndServer(SharedPreferences prefs) async {
-    shops = await repository.getShops();
+    // Always purge demo shops before loading a real user's shops.
+    await repository.clearDemoData();
+    final savedShopId = prefs.getString('active_shop_id');
+    if (ShopRepository.isDemoShopId(savedShopId)) {
+      await prefs.remove('active_shop_id');
+    }
+
+    shops = await repository.getShops(includeDemo: false);
     if (isOnline && AppConfig.isApiConfigured) {
       try {
         final remoteShops = await apiClient.fetchMyShops();
-        await repository.saveShops(remoteShops);
+        await repository.syncCachedShopList(remoteShops);
         shops = remoteShops;
       } catch (e) {
         lastSyncMessage = 'Using cached shops ($e)';
       }
     }
     if (shops.isNotEmpty) {
-      final savedShopId = prefs.getString('active_shop_id');
+      final currentSavedId = prefs.getString('active_shop_id');
       activeShop = shops.firstWhere(
-        (s) => s.id == savedShopId,
+        (s) => s.id == currentSavedId,
         orElse: () => shops.first,
       );
+      await prefs.setString('active_shop_id', activeShop!.id);
       await repository.seedDefaultUomsIfEmpty(
         activeShop!.id,
         queue: !isDemoMode,
@@ -209,7 +217,7 @@ class AppState extends ChangeNotifier {
       await repository.saveShops([created]);
       await repository.seedDefaultUomsIfEmpty(created.id, queue: false);
     }
-    shops = await repository.getShops();
+    shops = await repository.getShops(includeDemo: isDemoMode);
     await switchShop(created);
     return created;
   }
@@ -274,6 +282,10 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('demo_mode', false);
     if (AppConfig.isSupabaseConfigured && !isDemoMode) {
       await Supabase.instance.client.auth.signOut();
+    }
+    await repository.clearDemoData();
+    if (ShopRepository.isDemoShopId(prefs.getString('active_shop_id'))) {
+      await prefs.remove('active_shop_id');
     }
     isDemoMode = false;
     isAuthenticated = false;

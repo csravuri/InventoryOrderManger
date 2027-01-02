@@ -79,6 +79,12 @@ class SyncQueueItem {
 class ShopRepository {
   ShopRepository({required this.localDb});
 
+  static const demoShopAId = '11111111-1111-4111-8111-111111111101';
+  static const demoShopBId = '11111111-1111-4111-8111-111111111102';
+  static const demoShopIds = <String>{demoShopAId, demoShopBId};
+
+  static bool isDemoShopId(String? id) => id != null && demoShopIds.contains(id);
+
   final LocalDb localDb;
 
   Future<void> saveShops(List<Shop> shops) async {
@@ -94,10 +100,71 @@ class ShopRepository {
     await batch.commit(noResult: true);
   }
 
-  Future<List<Shop>> getShops() async {
+  Future<List<Shop>> getShops({bool includeDemo = false}) async {
     final db = await localDb.db;
     final rows = await db.query('shops', where: 'is_active = 1', orderBy: 'name');
-    return rows.map(Shop.fromMap).toList();
+    final all = rows.map(Shop.fromMap).toList();
+    if (includeDemo) return all;
+    return all.where((s) => !demoShopIds.contains(s.id)).toList();
+  }
+
+  /// Removes all seeded demo shops and their associated local rows so a real
+  /// signed-in user never sees demo data.
+  Future<void> clearDemoData() async {
+    final db = await localDb.db;
+    final ids = demoShopIds.toList();
+    final placeholders = List.filled(ids.length, '?').join(',');
+    const shopTables = [
+      'sync_queue',
+      'stock_audits',
+      'customer_ledger',
+      'payments',
+      'sale_lines',
+      'sales',
+      'purchase_lines',
+      'purchases',
+      'stock_movements',
+      'sku_stock',
+      'customers',
+      'item_price_packs',
+      'item_uom_conversions',
+      'items',
+      'uoms',
+    ];
+    await db.transaction((tx) async {
+      for (final table in shopTables) {
+        await tx.delete(table, where: 'shop_id IN ($placeholders)', whereArgs: ids);
+      }
+      await tx.delete('shops', where: 'id IN ($placeholders)', whereArgs: ids);
+    });
+  }
+
+  /// Replaces cached real shops with the server's authoritative list while
+  /// keeping any local shop that still has unsynced events in `sync_queue`.
+  Future<void> syncCachedShopList(List<Shop> remoteShops) async {
+    final db = await localDb.db;
+    final remoteIds = remoteShops.map((s) => s.id).toSet();
+    await db.transaction((tx) async {
+      for (final s in remoteShops) {
+        await tx.insert(
+          'shops',
+          s.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      final existing = await tx.query('shops', columns: ['id']);
+      for (final row in existing) {
+        final id = row['id'] as String;
+        if (demoShopIds.contains(id) || remoteIds.contains(id)) continue;
+        final pending = await tx.rawQuery(
+          "SELECT COUNT(*) AS cnt FROM sync_queue WHERE shop_id = ? AND status != 'synced'",
+          [id],
+        );
+        if (((pending.first['cnt'] as int?) ?? 0) == 0) {
+          await tx.delete('shops', where: 'id = ?', whereArgs: [id]);
+        }
+      }
+    });
   }
 
   Future<void> _enqueue(
@@ -1564,7 +1631,7 @@ class ShopRepository {
   // ---------------------------------------------------------------------------
   Future<List<Shop>> seedOfflineDemoShops() async {
     const shopA = Shop(
-      id: '11111111-1111-4111-8111-111111111101',
+      id: demoShopAId,
       name: 'Main Shop (Demo)',
       code: 'MAIN',
       role: 'owner',
@@ -1572,16 +1639,16 @@ class ShopRepository {
       address: 'Market Road',
     );
     const shopB = Shop(
-      id: '11111111-1111-4111-8111-111111111102',
+      id: demoShopBId,
       name: 'Branch 2 (Demo)',
       code: 'BR2',
       role: 'worker',
       address: 'Station Road',
     );
 
-    final existing = await getShops();
+    final existing = await getShops(includeDemo: true);
     if (existing.any((s) => s.id == shopA.id)) {
-      return existing.where((s) => s.id == shopA.id || s.id == shopB.id).toList();
+      return existing.where((s) => demoShopIds.contains(s.id)).toList();
     }
 
     await saveShops([shopA, shopB]);
