@@ -205,7 +205,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         border: Border.all(color: Colors.amber.shade300),
                       ),
                       child: const Text(
-                        'Supabase keys are not passed in this build yet. You can try the Offline Demo Shop right away (2 pre-loaded shops).',
+                        AppStrings.demoBannerMessage,
                         style: TextStyle(fontSize: 13),
                       ),
                     ),

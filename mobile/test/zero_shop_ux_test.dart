@@ -101,9 +101,10 @@ void main() {
     expect(selected, [AppSection.home]);
   });
 
-  testWidgets('SyncSettingsScreen with no shops shows Check for Shops and queue hint', (tester) async {
+  testWidgets('SyncSettingsScreen hides diagnostics until expanded in debug mode', (tester) async {
     final state = _makeEmptyOnlineState();
     state.userPhone = '+91 98765 43210';
+    state.deviceId = 'dev-123';
 
     await tester.pumpWidget(
       MaterialApp(
@@ -121,5 +122,15 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Queue is empty.'), findsNothing);
+
+    // Technical details are collapsed inside the debug-only Troubleshooting card.
+    expect(find.text('Device ID: dev-123'), findsNothing);
+    expect(find.text('Troubleshooting (Debug)'), findsOneWidget);
+
+    await tester.tap(find.text('Troubleshooting (Debug)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Device ID: dev-123'), findsOneWidget);
+    expect(find.text('Copy Details'), findsOneWidget);
   });
 }

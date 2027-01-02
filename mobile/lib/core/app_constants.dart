@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Shared constants, preference keys, limits, and timeouts for IO Manager.
 class AppPrefsKeys {
   const AppPrefsKeys._();
@@ -46,8 +48,15 @@ class AppStrings {
       'Track stock, pack prices, fast counter sales, and customer dues — even offline.';
   static const createShopFirstHint =
       'Create a shop to unlock sales, items, stock, and reports.';
-  static const missingApiUrlError =
-      'API_BASE_URL is missing or invalid. Pass --dart-define=API_BASE_URL=https://YOUR_API_HOST';
+  static const missingApiUrlError = kDebugMode
+      ? 'API_BASE_URL is missing or invalid. Pass --dart-define=API_BASE_URL=https://YOUR_API_HOST'
+      : 'Cloud sync is not available in this build. Please contact support.';
+  static const missingAuthConfigError = kDebugMode
+      ? 'Supabase keys are not configured. Run with --dart-define=SUPABASE_URL=... and SUPABASE_PUBLISHABLE_KEY=..., or use Offline Demo Mode.'
+      : 'Online sign-in is not available in this build. You can use Offline Demo Mode or contact support.';
+  static const demoBannerMessage = kDebugMode
+      ? 'Supabase keys are not passed in this build yet. You can try the Offline Demo Shop right away (2 pre-loaded shops).'
+      : 'Online sign-in is not set up in this build yet. You can try the Offline Demo Shop right away (2 pre-loaded shops).';
   static const moreCountriesNote =
       'Currently available for India (+91) only. More countries coming soon.';
 }

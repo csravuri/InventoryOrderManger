@@ -108,9 +108,7 @@ class AppState extends ChangeNotifier {
   /// Sends an SMS OTP via Supabase Auth. Creates the user automatically if new.
   Future<void> sendPhoneOtp(String e164Phone) async {
     if (!AppConfig.isSupabaseConfigured) {
-      throw Exception(
-        'Supabase keys are not configured. Build/run with --dart-define=SUPABASE_URL=... and SUPABASE_PUBLISHABLE_KEY=..., or use Offline Demo Mode.',
-      );
+      throw Exception(AppStrings.missingAuthConfigError);
     }
     await Supabase.instance.client.auth.signInWithOtp(
       phone: e164Phone,
@@ -124,7 +122,7 @@ class AppState extends ChangeNotifier {
     required String otp,
   }) async {
     if (!AppConfig.isSupabaseConfigured) {
-      throw Exception('Supabase keys are not configured yet.');
+      throw Exception(AppStrings.missingAuthConfigError);
     }
     final res = await Supabase.instance.client.auth.verifyOTP(
       type: OtpType.sms,
@@ -253,7 +251,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (!AppConfig.isApiConfigured) {
-      lastSyncMessage = 'Set API_BASE_URL to enable cloud sync.';
+      lastSyncMessage = AppStrings.missingApiUrlError;
       notifyListeners();
       return;
     }

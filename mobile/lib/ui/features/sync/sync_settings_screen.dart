@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/app_config.dart';
 import '../../../data/repositories/app_state.dart';
@@ -72,11 +74,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                 if (state.userPhone != null)
                   Text('Account: ${state.userPhone}'),
                 Text('Shop: ${activeShop?.name ?? 'None yet'}'),
-                Text('Device ID: ${state.deviceId}'),
-                Text('Pending events: ${state.pendingSyncCount}'),
-                Text('Last sync: ${state.lastSyncTime ?? 'Never'}'),
-                Text('Supabase configured: ${AppConfig.isSupabaseConfigured ? 'Yes' : 'No'}'),
-                Text('API configured: ${AppConfig.isApiConfigured ? 'Yes' : 'No'}'),
+                Text('Pending changes: ${state.pendingSyncCount}'),
+                Text('Last synced: ${state.lastSyncTime ?? 'Never'}'),
                 if (activeShop == null) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -158,7 +157,73 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               ),
             ),
           ),
+        if (kDebugMode) ...[
+          const SizedBox(height: 18),
+          _DebugDiagnosticsCard(appState: state),
+        ],
       ],
+    );
+  }
+}
+
+class _DebugDiagnosticsCard extends StatelessWidget {
+  const _DebugDiagnosticsCard({required this.appState});
+
+  final AppState appState;
+
+  String get _apiHost {
+    if (!AppConfig.isApiConfigured) return 'Not set';
+    final host = Uri.tryParse(AppConfig.normalizedApiBaseUrl)?.host;
+    return (host == null || host.isEmpty) ? 'Invalid' : host;
+  }
+
+  List<MapEntry<String, String>> get _entries => [
+        MapEntry('Device ID', appState.deviceId.isEmpty ? 'Not assigned' : appState.deviceId),
+        MapEntry('Active shop ID', appState.activeShop?.id ?? 'None'),
+        MapEntry('Supabase configured', AppConfig.isSupabaseConfigured ? 'Yes' : 'No'),
+        MapEntry('API configured', AppConfig.isApiConfigured ? 'Yes' : 'No'),
+        MapEntry('API host', _apiHost),
+      ];
+
+  Future<void> _copyDiagnostics(BuildContext context) async {
+    final text = _entries.map((e) => '${e.key}: ${e.value}').join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Diagnostics copied.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.bug_report_outlined),
+        title: const Text(
+          'Troubleshooting (Debug)',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ..._entries.map(
+            (e) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: SelectableText(
+                '${e.key}: ${e.value}',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy Details'),
+            onPressed: () => _copyDiagnostics(context),
+          ),
+        ],
+      ),
     );
   }
 }
