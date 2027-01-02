@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/app_constants.dart';
 import '../../../core/formatters.dart';
@@ -157,74 +158,83 @@ class _CounterSaleScreenState extends State<CounterSaleScreen> {
     });
   }
 
-  void _openItemPicker() {
-    showModalBottomSheet<void>(
+  static const _uuid = Uuid();
+
+  Future<void> _openItemPicker() async {
+    final quickAddSeed = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) {
-        var q = '';
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final matches = _items.where((s) {
-              if (q.isEmpty) return true;
-              final lower = q.toLowerCase();
-              return s.item.name.toLowerCase().contains(lower) ||
-                  s.item.skuCode.toLowerCase().contains(lower);
-            }).toList();
-            return DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.78,
-              maxChildSize: 0.94,
-              builder: (_, ctrl) => Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: TextField(
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: 'Search item name or SKU...',
-                        prefixIcon: Icon(Icons.search),
-                      ),
-                      onChanged: (v) => setModalState(() => q = v),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: matches.isEmpty
-                        ? const Center(child: Text('No matching active items'))
-                        : ListView.builder(
-                            controller: ctrl,
-                            itemCount: matches.length,
-                            itemBuilder: (_, idx) {
-                              final s = matches[idx];
-                              final firstPack = s.pricePacks.isNotEmpty
-                                  ? '${s.pricePacks.first.baseQty} ${s.baseUomCode} = ${formatInr(s.pricePacks.first.pricePaise)}'
-                                  : 'No price pack';
-                              return ListTile(
-                                title: Text(
-                                  s.item.name,
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                                subtitle: Text('$firstPack · Stock: ${s.stockBase} ${s.baseUomCode}'),
-                                trailing: s.isNegativeStock
-                                    ? const Icon(Icons.warning_amber, color: AppTheme.danger)
-                                    : const Icon(Icons.add_circle_outline, color: AppTheme.primary),
-                                onTap: () {
-                                  _addItem(s);
-                                  Navigator.pop(ctx);
-                                },
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      builder: (_) => _ItemPickerSheet(
+        items: _items,
+        onSelect: _addItem,
+      ),
     );
+    if (quickAddSeed == null || !mounted) return;
+    await _quickAddItem(initialName: quickAddSeed);
+  }
+
+  Future<void> _quickAddItem({String initialName = ''}) async {
+    final shop = widget.appState.activeShop;
+    if (shop == null) return;
+    await widget.appState.repository.seedDefaultUomsIfEmpty(
+      shop.id,
+      queue: !widget.appState.isDemoMode,
+    );
+    final uoms = await widget.appState.repository.getUoms(shop.id);
+    if (!mounted || uoms.isEmpty) return;
+
+    final result = await showDialog<({String name, int pricePaise, String uomId})>(
+      context: context,
+      builder: (_) => _QuickAddItemDialog(
+        uoms: uoms,
+        initialName: initialName,
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      final itemId = _uuid.v4();
+      final sku = await widget.appState.repository.generateNextSkuCode(shop.id);
+      final item = Item(
+        id: itemId,
+        shopId: shop.id,
+        skuCode: sku,
+        name: result.name,
+        baseUomId: result.uomId,
+      );
+      final pack = PricePack(
+        id: _uuid.v4(),
+        shopId: shop.id,
+        itemId: itemId,
+        uomId: result.uomId,
+        packQty: 1,
+        baseQty: 1,
+        pricePaise: result.pricePaise,
+      );
+      await widget.appState.repository.saveItemWithConfig(
+        item: item,
+        conversions: const [],
+        pricePacks: [pack],
+        initialStockOverride: 0,
+        previousStockBase: 0,
+        deviceId: widget.appState.deviceId,
+        queue: !widget.appState.isDemoMode,
+      );
+      await widget.appState.markDataChanged();
+      await _load();
+      if (!mounted) return;
+      final created = _items.where((s) => s.item.id == itemId);
+      if (created.isNotEmpty) {
+        _addItem(created.first);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to add item: $e')),
+        );
+      }
+    }
   }
 
   void _openCustomerPicker() {
@@ -868,6 +878,276 @@ class _CustomerPickerSheetState extends State<_CustomerPickerSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ItemPickerSheet extends StatefulWidget {
+  const _ItemPickerSheet({
+    required this.items,
+    required this.onSelect,
+  });
+
+  final List<ItemSummary> items;
+  final ValueChanged<ItemSummary> onSelect;
+
+  @override
+  State<_ItemPickerSheet> createState() => _ItemPickerSheetState();
+}
+
+class _ItemPickerSheetState extends State<_ItemPickerSheet> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim();
+    final lower = q.toLowerCase();
+    final matches = widget.items.where((s) {
+      if (lower.isEmpty) return true;
+      return s.item.name.toLowerCase().contains(lower) ||
+          s.item.skuCode.toLowerCase().contains(lower);
+    }).toList();
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      maxChildSize: 0.94,
+      builder: (_, ctrl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _searchCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Search item name or SKU...',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.add_box_outlined),
+                  label: Text(
+                    q.isEmpty
+                        ? 'New Item (Name & Selling Price)'
+                        : 'Add "$q" as New Item',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onPressed: () => Navigator.pop(context, q),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: matches.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.items.isEmpty
+                                ? 'No items saved yet.'
+                                : 'No matching active items.',
+                            style: TextStyle(color: Colors.grey.shade700),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.add),
+                            label: Text(
+                              q.isEmpty
+                                  ? 'Enter Name & Price'
+                                  : 'Add "$q" Now',
+                            ),
+                            onPressed: () => Navigator.pop(context, q),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: ctrl,
+                    itemCount: matches.length,
+                    itemBuilder: (_, idx) {
+                      final s = matches[idx];
+                      final firstPack = s.pricePacks.isNotEmpty
+                          ? '${s.pricePacks.first.baseQty} ${s.baseUomCode} = ${formatInr(s.pricePacks.first.pricePaise)}'
+                          : 'No price pack';
+                      return ListTile(
+                        title: Text(
+                          s.item.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '$firstPack · Stock: ${s.stockBase} ${s.baseUomCode}',
+                        ),
+                        trailing: s.isNegativeStock
+                            ? const Icon(
+                                Icons.warning_amber,
+                                color: AppTheme.danger,
+                              )
+                            : const Icon(
+                                Icons.add_circle_outline,
+                                color: AppTheme.primary,
+                              ),
+                        onTap: () {
+                          widget.onSelect(s);
+                          Navigator.pop(context);
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickAddItemDialog extends StatefulWidget {
+  const _QuickAddItemDialog({
+    required this.uoms,
+    this.initialName = '',
+  });
+
+  final List<Uom> uoms;
+  final String initialName;
+
+  @override
+  State<_QuickAddItemDialog> createState() => _QuickAddItemDialogState();
+}
+
+class _QuickAddItemDialogState extends State<_QuickAddItemDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  final _priceCtrl = TextEditingController();
+  late String _uomId;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.initialName);
+    _uomId = widget.uoms
+        .firstWhere((u) => u.code == 'PCS', orElse: () => widget.uoms.first)
+        .id;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  String get _uomCode => widget.uoms
+      .firstWhere((u) => u.id == _uomId, orElse: () => widget.uoms.first)
+      .code;
+
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final pricePaise = parseRupeesToPaise(_priceCtrl.text);
+    if (pricePaise == null) return;
+    Navigator.pop(context, (
+      name: _nameCtrl.text.trim(),
+      pricePaise: pricePaise,
+      uomId: _uomId,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final namePrefilled = widget.initialName.trim().isNotEmpty;
+    return AlertDialog(
+      title: const Text('Quick Add Item'),
+      content: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nameCtrl,
+                autofocus: !namePrefilled,
+                maxLength: AppLimits.itemNameMax,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Item Name *',
+                  hintText: 'e.g. Parle-G Biscuit',
+                  counterText: '',
+                ),
+                validator: (v) {
+                  if ((v?.trim() ?? '').isEmpty) {
+                    return 'Item name is required.';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _priceCtrl,
+                autofocus: namePrefilled,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                decoration: InputDecoration(
+                  labelText: 'Selling Price per 1 $_uomCode (₹) *',
+                  prefixText: '₹',
+                  hintText: 'e.g. 20',
+                ),
+                validator: (v) {
+                  final raw = v?.trim() ?? '';
+                  if (raw.isEmpty) return 'Selling price is required.';
+                  if (parseRupeesToPaise(raw) == null) {
+                    return 'Enter a valid selling price.';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _uomId,
+                decoration: const InputDecoration(labelText: 'Unit'),
+                items: widget.uoms
+                    .map(
+                      (u) => DropdownMenuItem(
+                        value: u.id,
+                        child: Text('${u.code} (${u.name})'),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _uomId = v);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Add to Bill'),
+        ),
+      ],
     );
   }
 }
