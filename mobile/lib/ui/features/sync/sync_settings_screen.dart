@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/error_log_service.dart';
 import '../../../data/repositories/app_state.dart';
 import '../../../data/repositories/shop_repository.dart';
 import '../../core/app_theme.dart';
@@ -44,11 +47,44 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     setState(() => _queue = items);
   }
 
+  Future<void> _openErrorReportDialog() async {
+    final state = widget.appState;
+    final failedSummaries = _queue
+        .where((q) => q.status == 'error')
+        .map((q) => '${q.createdAt} | ${q.eventType} | retries=${q.retryCount} | ${q.lastError ?? 'error'}')
+        .toList();
+
+    final reportText = ErrorLogService.instance.buildReport(
+      deviceId: state.deviceId,
+      isOnline: state.isOnline,
+      pendingSyncCount: state.pendingSyncCount,
+      failedSyncSummaries: failedSummaries,
+      activeShopId: state.activeShop?.id,
+      activeShopCode: state.activeShop?.code,
+      lastSyncTime: state.lastSyncTime,
+      lastSyncMessage: state.lastSyncMessage,
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ErrorReportDialog(
+        appState: state,
+        reportText: reportText,
+      ),
+    );
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.appState;
     final activeShop = state.activeShop;
     final syncLabel = activeShop == null ? 'Check for Shops' : 'Sync Now';
+    final savedLogCount = ErrorLogService.instance.entries.length;
+    final failedCount = _queue.where((q) => q.status == 'error').length;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -114,6 +150,55 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.bug_report_outlined, color: AppTheme.primary),
+                    SizedBox(width: 8),
+                    Text(
+                      'Send Error Report',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Logs stay on this phone and are never sent automatically. '
+                  'Review and confirm before sharing ($savedLogCount log(s), $failedCount sync error(s)).',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.send_outlined, size: 18),
+                        label: const Text('Review & Send'),
+                        onPressed: _openErrorReportDialog,
+                      ),
+                    ),
+                    if (savedLogCount > 0) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () async {
+                          await ErrorLogService.instance.clear();
+                          if (mounted) setState(() {});
+                        },
+                        child: const Text('Clear'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 18),
         const Text(
           'Sync Queue (Active Shop)',
@@ -161,6 +246,167 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
           const SizedBox(height: 18),
           _DebugDiagnosticsCard(appState: state),
         ],
+      ],
+    );
+  }
+}
+
+class _ErrorReportDialog extends StatefulWidget {
+  const _ErrorReportDialog({
+    required this.appState,
+    required this.reportText,
+  });
+
+  final AppState appState;
+  final String reportText;
+
+  @override
+  State<_ErrorReportDialog> createState() => _ErrorReportDialogState();
+}
+
+class _ErrorReportDialogState extends State<_ErrorReportDialog> {
+  final _noteCtrl = TextEditingController();
+  bool _consent = false;
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    final note = _noteCtrl.text.trim();
+    final full = note.isEmpty
+        ? widget.reportText
+        : 'User note: $note\n\n${widget.reportText}';
+    await Clipboard.setData(ClipboardData(text: full));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Error report copied to clipboard.')),
+      );
+    }
+  }
+
+  Future<void> _send() async {
+    final state = widget.appState;
+    if (state.isDemoMode || !AppConfig.isApiConfigured || !state.isOnline) {
+      setState(() {
+        _error = 'Connect online to send directly, or tap Copy to share manually.';
+      });
+      return;
+    }
+
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      final reportId = await state.apiClient.submitErrorReport(
+        shopId: state.activeShop?.id,
+        deviceId: state.deviceId,
+        appVersion: ErrorLogService.appVersion,
+        platform: Platform.operatingSystem,
+        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        reportText: widget.reportText,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error report sent (ref: ${reportId.substring(0, 8)}).')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not send report: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Send Error Report'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This shares app version, device ID, shop code, and sanitized sync/crash logs. Passwords, tokens, and phone numbers are removed.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'What were you doing? (optional)',
+              ),
+            ),
+            const SizedBox(height: 10),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text(
+                'Preview report',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              children: [
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      widget.reportText,
+                      style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _consent,
+              onChanged: (v) => setState(() => _consent = v ?? false),
+              title: const Text(
+                'I agree to send these diagnostic logs to help fix issues.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(fontSize: 12, color: AppTheme.danger),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton.icon(
+          onPressed: _sending ? null : _copy,
+          icon: const Icon(Icons.copy, size: 16),
+          label: const Text('Copy'),
+        ),
+        FilledButton(
+          onPressed: (!_consent || _sending) ? null : _send,
+          child: Text(_sending ? 'Sending...' : 'Send Report'),
+        ),
       ],
     );
   }

@@ -410,3 +410,18 @@ model SyncEvent {
   @@index([shopId, receivedAt(sort: Desc)], map: "idx_sync_events_shop_received")
   @@map("sync_events")
 }
+
+model ErrorReport {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shopId     String?  @map("shop_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  deviceId   String   @map("device_id")
+  appVersion String   @map("app_version")
+  platform   String
+  note       String?
+  reportText String   @map("report_text")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt(sort: Desc)], map: "idx_error_reports_created")
+  @@map("error_reports")
+}

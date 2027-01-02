@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/app_config.dart';
 import 'core/app_constants.dart';
+import 'core/error_log_service.dart';
 import 'data/repositories/app_state.dart';
 import 'data/repositories/shop_repository.dart';
 import 'data/services/local_db.dart';
@@ -22,6 +26,22 @@ import 'ui/features/sync/sync_settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ErrorLogService.instance.init();
+
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    unawaited(
+      ErrorLogService.instance.record(
+        'FlutterError',
+        details.exceptionAsString(),
+        details.stack,
+      ),
+    );
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    unawaited(ErrorLogService.instance.record('UncaughtError', error, stack));
+    return false;
+  };
 
   if (AppConfig.isSupabaseConfigured) {
     await Supabase.initialize(

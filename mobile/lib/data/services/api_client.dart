@@ -93,7 +93,7 @@ class ApiClient {
     return (
       shop: Shop.fromJson(body['shop'] as Map<String, dynamic>),
       uoms: rawUoms
-          .map((e) => Uom.fromMap(e as Map<String, dynamic>))
+          .map((e) => Uom.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }
@@ -206,5 +206,31 @@ class ApiClient {
         .get(uri, headers: _headers())
         .timeout(AppTimeouts.syncApi);
     return _handle(res);
+  }
+
+  Future<String> submitErrorReport({
+    required String deviceId,
+    required String appVersion,
+    required String platform,
+    required String reportText,
+    String? shopId,
+    String? note,
+  }) async {
+    final res = await _client
+        .post(
+          _uri('/v1/diagnostics/report'),
+          headers: _headers(),
+          body: jsonEncode({
+            'shopId': shopId,
+            'deviceId': deviceId,
+            'appVersion': appVersion,
+            'platform': platform,
+            if (note != null && note.isNotEmpty) 'note': note,
+            'reportText': reportText,
+          }),
+        )
+        .timeout(AppTimeouts.shortApi);
+    final body = await _handle(res);
+    return body['id'] as String;
   }
 }
