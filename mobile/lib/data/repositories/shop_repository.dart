@@ -304,6 +304,24 @@ class ShopRepository {
       }
     }
 
+    // Also inspect queued UOM_UPSERT events (including already-synced ones!)
+    // so stale local UOM UUIDs that were deleted locally earlier still get remapped
+    // inside stuck ITEM_UPSERT / PRICE_PACK_UPSERT / SALE_POST payloads.
+    final allUomEvents = await tx.query(
+      'sync_queue',
+      where: "shop_id = ? AND event_type = 'UOM_UPSERT'",
+      whereArgs: [shopId],
+    );
+    for (final q in allUomEvents) {
+      final decoded = jsonDecode(q['payload_json'] as String) as Map<String, dynamic>;
+      final localId = decoded['id'] as String?;
+      final code = (decoded['code'] as String?)?.toUpperCase();
+      final serverId = code != null ? serverIdByCode[code] : null;
+      if (localId != null && serverId != null && serverId != localId) {
+        remap[localId] = serverId;
+      }
+    }
+
     if (remap.isNotEmpty) {
       for (final entry in remap.entries) {
         final oldId = entry.key;
@@ -344,50 +362,50 @@ class ShopRepository {
           whereArgs: [oldId],
         );
       }
+    }
 
-      final queuedRows = await tx.query(
-        'sync_queue',
-        where: "shop_id = ? AND status != 'synced'",
-        whereArgs: [shopId],
-      );
-      for (final q in queuedRows) {
-        final eventId = q['event_id'] as String;
-        final eventType = q['event_type'] as String;
-        var payloadJson = q['payload_json'] as String;
+    final queuedRows = await tx.query(
+      'sync_queue',
+      where: "shop_id = ? AND status != 'synced'",
+      whereArgs: [shopId],
+    );
+    for (final q in queuedRows) {
+      final eventId = q['event_id'] as String;
+      final eventType = q['event_type'] as String;
+      var payloadJson = q['payload_json'] as String;
 
-        if (eventType == 'UOM_UPSERT') {
-          final decoded = jsonDecode(payloadJson) as Map<String, dynamic>;
-          final code = (decoded['code'] as String?)?.toUpperCase();
-          if (code != null && serverIdByCode.containsKey(code)) {
-            await tx.update(
-              'sync_queue',
-              {'status': 'synced', 'last_error': null},
-              where: 'event_id = ?',
-              whereArgs: [eventId],
-            );
-            continue;
-          }
-        }
-
-        var changed = false;
-        for (final entry in remap.entries) {
-          if (payloadJson.contains(entry.key)) {
-            payloadJson = payloadJson.replaceAll(entry.key, entry.value);
-            changed = true;
-          }
-        }
-        if (changed) {
+      if (eventType == 'UOM_UPSERT') {
+        final decoded = jsonDecode(payloadJson) as Map<String, dynamic>;
+        final code = (decoded['code'] as String?)?.toUpperCase();
+        if (code != null && serverIdByCode.containsKey(code)) {
           await tx.update(
             'sync_queue',
-            {
-              'payload_json': payloadJson,
-              'status': 'pending',
-              'last_error': null,
-            },
+            {'status': 'synced', 'last_error': null},
             where: 'event_id = ?',
             whereArgs: [eventId],
           );
+          continue;
         }
+      }
+
+      var changed = false;
+      for (final entry in remap.entries) {
+        if (payloadJson.contains(entry.key)) {
+          payloadJson = payloadJson.replaceAll(entry.key, entry.value);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await tx.update(
+          'sync_queue',
+          {
+            'payload_json': payloadJson,
+            'status': 'pending',
+            'last_error': null,
+          },
+          where: 'event_id = ?',
+          whereArgs: [eventId],
+        );
       }
     }
 
@@ -500,6 +518,10 @@ class ShopRepository {
     final db = await localDb.db;
     final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((tx) async {
+      final uomRows = await tx.query('uoms', where: 'shop_id = ?', whereArgs: [item.shopId]);
+      final uomCodeById = {
+        for (final r in uomRows) r['id'] as String: r['code'] as String,
+      };
       await tx.insert(
         'items',
         item.toMap(),
@@ -512,6 +534,8 @@ class ShopRepository {
           'name': item.name,
           'description': item.description,
           'baseUomId': item.baseUomId,
+          if (uomCodeById[item.baseUomId] != null)
+            'baseUomCode': uomCodeById[item.baseUomId],
           'imagePath': item.imagePath,
           'isActive': item.isActive,
         });
@@ -534,6 +558,7 @@ class ShopRepository {
             whereArgs: [oid],
           );
           if (queue) {
+            final oldUomId = old['uom_id'] as String;
             await _enqueue(
               tx,
               shopId: item.shopId,
@@ -541,7 +566,9 @@ class ShopRepository {
               payload: {
                 'id': oid,
                 'itemId': item.id,
-                'uomId': old['uom_id'],
+                'uomId': oldUomId,
+                if (uomCodeById[oldUomId] != null)
+                  'uomCode': uomCodeById[oldUomId],
                 'factorToBase': old['factor_to_base'],
                 'isActive': false,
               },
@@ -565,6 +592,8 @@ class ShopRepository {
               'id': conv.id,
               'itemId': conv.itemId,
               'uomId': conv.uomId,
+              if (uomCodeById[conv.uomId] != null)
+                'uomCode': uomCodeById[conv.uomId],
               'factorToBase': conv.factorToBase,
               'isActive': conv.isActive,
             },
@@ -588,6 +617,7 @@ class ShopRepository {
             whereArgs: [oid],
           );
           if (queue) {
+            final oldUomId = old['uom_id'] as String;
             await _enqueue(
               tx,
               shopId: item.shopId,
@@ -595,7 +625,9 @@ class ShopRepository {
               payload: {
                 'id': oid,
                 'itemId': item.id,
-                'uomId': old['uom_id'],
+                'uomId': oldUomId,
+                if (uomCodeById[oldUomId] != null)
+                  'uomCode': uomCodeById[oldUomId],
                 'packQty': old['pack_qty'],
                 'baseQty': old['base_qty'],
                 'pricePaise': old['price_paise'],
@@ -621,6 +653,8 @@ class ShopRepository {
               'id': pack.id,
               'itemId': pack.itemId,
               'uomId': pack.uomId,
+              if (uomCodeById[pack.uomId] != null)
+                'uomCode': uomCodeById[pack.uomId],
               'packQty': pack.packQty,
               'baseQty': pack.baseQty,
               'pricePaise': pack.pricePaise,
@@ -1606,12 +1640,23 @@ class ShopRepository {
         events: events,
       );
       final results = (pushResp['results'] as List<dynamic>? ?? []);
+      final serverUomRemaps = <String, String>{};
       for (final raw in results) {
         final r = raw as Map<String, dynamic>;
         final eventId = r['eventId'] as String;
         final status = r['status'] as String;
         if (status == 'applied' || status == 'duplicate') {
           appliedCount++;
+          final dataMap = r['data'];
+          if (dataMap is Map<String, dynamic>) {
+            final replacedLocalId = dataMap['replacedLocalId'] as String?;
+            final canonicalId = dataMap['id'] as String?;
+            if (replacedLocalId != null &&
+                canonicalId != null &&
+                replacedLocalId != canonicalId) {
+              serverUomRemaps[replacedLocalId] = canonicalId;
+            }
+          }
           await db.update(
             'sync_queue',
             {'status': 'synced', 'last_error': null},
@@ -1627,6 +1672,51 @@ class ShopRepository {
             [errMsg, eventId],
           );
         }
+      }
+      if (serverUomRemaps.isNotEmpty) {
+        await db.transaction((tx) async {
+          for (final entry in serverUomRemaps.entries) {
+            final oldId = entry.key;
+            final newId = entry.value;
+            for (final table in ['items', 'item_uom_conversions', 'item_price_packs', 'purchase_lines', 'sale_lines']) {
+              final col = table == 'items' ? 'base_uom_id' : 'uom_id';
+              await tx.update(
+                table,
+                {col: newId},
+                where: 'shop_id = ? AND $col = ?',
+                whereArgs: [shopId, oldId],
+              );
+            }
+            await tx.delete('uoms', where: 'id = ?', whereArgs: [oldId]);
+          }
+          final remaining = await tx.query(
+            'sync_queue',
+            where: "shop_id = ? AND status != 'synced'",
+            whereArgs: [shopId],
+          );
+          for (final q in remaining) {
+            var payloadJson = q['payload_json'] as String;
+            var changed = false;
+            for (final entry in serverUomRemaps.entries) {
+              if (payloadJson.contains(entry.key)) {
+                payloadJson = payloadJson.replaceAll(entry.key, entry.value);
+                changed = true;
+              }
+            }
+            if (changed) {
+              await tx.update(
+                'sync_queue',
+                {
+                  'payload_json': payloadJson,
+                  'status': 'pending',
+                  'last_error': null,
+                },
+                where: 'event_id = ?',
+                whereArgs: [q['event_id']],
+              );
+            }
+          }
+        });
       }
     }
 

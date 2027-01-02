@@ -52,6 +52,10 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
     data?: unknown;
   }> = [];
 
+  // Track localUomId -> canonicalServerUomId mappings discovered within this batch
+  // so subsequent ITEM_UPSERT / PRICE_PACK_UPSERT / SALE_POST events self-heal.
+  const uomRemap = new Map<string, string>();
+
   for (const event of events) {
     try {
       const outcome = await prisma.$transaction(async (tx) => {
@@ -64,6 +68,10 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
           if (existing.shopId !== shopId) {
             throw new Error("Event ID already used in a different shop");
           }
+          const prevResult = existing.result as { id?: string; replacedLocalId?: string } | null;
+          if (prevResult?.id && prevResult.replacedLocalId && prevResult.id !== prevResult.replacedLocalId) {
+            uomRemap.set(prevResult.replacedLocalId, prevResult.id);
+          }
           return { status: "duplicate" as const, data: existing.result };
         }
 
@@ -73,6 +81,7 @@ syncRouter.post("/v1/shops/:shopId/sync/push", requireShopMember, async (req, re
           actorUserId,
           eventType: event.eventType,
           payload: event.payload,
+          uomRemap,
         });
 
         await tx.syncEvent.create({
@@ -179,6 +188,7 @@ interface ApplyEventContext {
   actorUserId: string;
   eventType: z.infer<typeof syncEventSchema>["eventType"];
   payload: Record<string, unknown>;
+  uomRemap: Map<string, string>;
 }
 
 const uomSchema = z.object({
@@ -194,6 +204,7 @@ const itemSchema = z.object({
   name: z.string().trim().min(1).max(FIELD_LIMITS.itemNameMax),
   description: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   baseUomId: uuid,
+  baseUomCode: z.string().trim().min(1).max(FIELD_LIMITS.codeMax).toUpperCase().optional(),
   imagePath: z.string().max(FIELD_LIMITS.notesMax).nullable().optional(),
   isActive: z.boolean().default(true),
 });
@@ -202,6 +213,7 @@ const conversionSchema = z.object({
   id: uuid,
   itemId: uuid,
   uomId: uuid,
+  uomCode: z.string().trim().min(1).max(FIELD_LIMITS.codeMax).toUpperCase().optional(),
   factorToBase: z.number().int().positive(),
   isActive: z.boolean().default(true),
 });
@@ -210,6 +222,7 @@ const pricePackSchema = z.object({
   id: uuid,
   itemId: uuid,
   uomId: uuid,
+  uomCode: z.string().trim().min(1).max(FIELD_LIMITS.codeMax).toUpperCase().optional(),
   packQty: z.number().int().positive(),
   baseQty: z.number().int().positive(),
   pricePaise: z.number().int().nonnegative(),
@@ -339,11 +352,39 @@ function assertShopMatch(existingShopId: string | undefined, shopId: string, ent
   }
 }
 
+async function resolveUomId(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  uomId: string,
+  uomRemap: Map<string, string>,
+  uomCode?: string,
+): Promise<string | null> {
+  const candidateId = uomRemap.get(uomId) ?? uomId;
+  const byId = await tx.uom.findFirst({
+    where: { id: candidateId, shopId },
+    select: { id: true },
+  });
+  if (byId) {
+    return byId.id;
+  }
+  if (uomCode) {
+    const byCode = await tx.uom.findUnique({
+      where: { shopId_code: { shopId, code: uomCode.toUpperCase() } },
+      select: { id: true },
+    });
+    if (byCode) {
+      uomRemap.set(uomId, byCode.id);
+      return byCode.id;
+    }
+  }
+  return null;
+}
+
 async function applyEvent(
   tx: Prisma.TransactionClient,
   ctx: ApplyEventContext,
 ): Promise<unknown> {
-  const { shopId, deviceId, actorUserId, eventType, payload } = ctx;
+  const { shopId, deviceId, actorUserId, eventType, payload, uomRemap } = ctx;
   const now = new Date();
 
   switch (eventType) {
@@ -370,7 +411,8 @@ async function applyEvent(
           where: { id: existingByCode.id },
           data: { name: d.name, isActive: d.isActive, updatedAt: now },
         });
-        return { id: existingByCode.id };
+        uomRemap.set(d.id, existingByCode.id);
+        return { id: existingByCode.id, replacedLocalId: d.id };
       }
       await tx.uom.create({
         data: { id: d.id, shopId, code: d.code, name: d.name, isActive: d.isActive, updatedAt: now },
@@ -382,6 +424,10 @@ async function applyEvent(
       const d = itemSchema.parse(payload);
       const existing = await tx.item.findUnique({ where: { id: d.id }, select: { shopId: true } });
       assertShopMatch(existing?.shopId, shopId, "Item");
+      const baseUomId = await resolveUomId(tx, shopId, d.baseUomId, uomRemap, d.baseUomCode);
+      if (!baseUomId) {
+        throw new Error(`Base UOM not found for item ${d.name}. Please sync UOMs and retry.`);
+      }
       await tx.item.upsert({
         where: { id: d.id },
         create: {
@@ -390,7 +436,7 @@ async function applyEvent(
           skuCode: d.skuCode,
           name: d.name,
           description: d.description ?? null,
-          baseUomId: d.baseUomId,
+          baseUomId,
           imagePath: d.imagePath ?? null,
           isActive: d.isActive,
           createdBy: actorUserId,
@@ -401,7 +447,7 @@ async function applyEvent(
           skuCode: d.skuCode,
           name: d.name,
           description: d.description ?? null,
-          baseUomId: d.baseUomId,
+          baseUomId,
           imagePath: d.imagePath ?? null,
           isActive: d.isActive,
           updatedBy: actorUserId,
@@ -418,19 +464,23 @@ async function applyEvent(
         select: { shopId: true },
       });
       assertShopMatch(existing?.shopId, shopId, "Item conversion");
+      const uomId = await resolveUomId(tx, shopId, d.uomId, uomRemap, d.uomCode);
+      if (!uomId) {
+        throw new Error(`UOM not found for item conversion (${d.uomCode ?? d.uomId}). Please sync UOMs and retry.`);
+      }
       await tx.itemUomConversion.upsert({
         where: { id: d.id },
         create: {
           id: d.id,
           shopId,
           itemId: d.itemId,
-          uomId: d.uomId,
+          uomId,
           factorToBase: BigInt(d.factorToBase),
           isActive: d.isActive,
           updatedAt: now,
         },
         update: {
-          uomId: d.uomId,
+          uomId,
           factorToBase: BigInt(d.factorToBase),
           isActive: d.isActive,
           updatedAt: now,
@@ -446,6 +496,22 @@ async function applyEvent(
         select: { shopId: true },
       });
       assertShopMatch(existing?.shopId, shopId, "Price pack");
+      let uomId = await resolveUomId(tx, shopId, d.uomId, uomRemap, d.uomCode);
+      // Safe recovery for older clients (e.g. 2.0.0+6) whose stale local UOM UUID
+      // was dropped before sync: packQty === baseQty guarantees it is the item's base UOM.
+      if (!uomId && d.packQty === d.baseQty) {
+        const parentItem = await tx.item.findFirst({
+          where: { id: d.itemId, shopId },
+          select: { baseUomId: true },
+        });
+        if (parentItem) {
+          uomId = parentItem.baseUomId;
+          uomRemap.set(d.uomId, uomId);
+        }
+      }
+      if (!uomId) {
+        throw new Error(`UOM not found for price pack (${d.uomCode ?? d.uomId}). Please update the app and sync.`);
+      }
       const approved = d.status === "active";
       await tx.itemPricePack.upsert({
         where: { id: d.id },
@@ -453,7 +519,7 @@ async function applyEvent(
           id: d.id,
           shopId,
           itemId: d.itemId,
-          uomId: d.uomId,
+          uomId,
           packQty: BigInt(d.packQty),
           baseQty: BigInt(d.baseQty),
           pricePaise: BigInt(d.pricePaise),
@@ -464,7 +530,7 @@ async function applyEvent(
           updatedAt: now,
         },
         update: {
-          uomId: d.uomId,
+          uomId,
           packQty: BigInt(d.packQty),
           baseQty: BigInt(d.baseQty),
           pricePaise: BigInt(d.pricePaise),
@@ -540,6 +606,10 @@ async function applyEvent(
         if (line.baseQty !== line.enteredQty * line.conversionFactorSnapshot) {
           throw new Error(`Invalid baseQty for purchase line ${line.itemNameSnapshot}`);
         }
+        const resolvedUomId = await resolveUomId(tx, shopId, line.uomId, uomRemap, line.uomCodeSnapshot);
+        if (!resolvedUomId) {
+          throw new Error(`UOM not found for purchase line ${line.itemNameSnapshot} (${line.uomCodeSnapshot})`);
+        }
         await tx.purchaseLine.createMany({
           data: [
             {
@@ -548,7 +618,7 @@ async function applyEvent(
               purchaseId: d.id,
               itemId: line.itemId,
               itemNameSnapshot: line.itemNameSnapshot,
-              uomId: line.uomId,
+              uomId: resolvedUomId,
               uomCodeSnapshot: line.uomCodeSnapshot,
               enteredQty: BigInt(line.enteredQty),
               conversionFactorSnapshot: BigInt(line.conversionFactorSnapshot),
@@ -642,6 +712,10 @@ async function applyEvent(
         if (line.baseQty !== line.enteredQty * line.conversionFactorSnapshot) {
           throw new Error(`Invalid baseQty for sale line ${line.itemNameSnapshot}`);
         }
+        const resolvedUomId = await resolveUomId(tx, shopId, line.uomId, uomRemap, line.uomCodeSnapshot);
+        if (!resolvedUomId) {
+          throw new Error(`UOM not found for sale line ${line.itemNameSnapshot} (${line.uomCodeSnapshot})`);
+        }
         await tx.saleLine.createMany({
           data: [
             {
@@ -651,7 +725,7 @@ async function applyEvent(
               itemId: line.itemId,
               itemNameSnapshot: line.itemNameSnapshot,
               skuCodeSnapshot: line.skuCodeSnapshot,
-              uomId: line.uomId,
+              uomId: resolvedUomId,
               uomCodeSnapshot: line.uomCodeSnapshot,
               enteredQty: BigInt(line.enteredQty),
               conversionFactorSnapshot: BigInt(line.conversionFactorSnapshot),
