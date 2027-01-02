@@ -192,6 +192,12 @@ class _MainShellState extends State<MainShell> {
           ],
         ),
         actions: [
+          if (effectiveSection != AppSection.home)
+            IconButton(
+              tooltip: 'Home',
+              onPressed: () => _navigate(AppSection.home),
+              icon: const Icon(Icons.home_outlined),
+            ),
           IconButton(
             tooltip: 'Sync now',
             onPressed: state.isSyncing ? null : () => state.syncNow(),
