@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/app_config.dart';
 import '../../core/app_constants.dart';
 import '../../core/country_codes.dart';
+import '../../core/error_log_service.dart';
 import '../../domain/models/shop_models.dart';
 import '../services/api_client.dart';
 import 'shop_repository.dart';
@@ -396,11 +397,15 @@ class AppState extends ChangeNotifier {
           shopId: shop.id,
           deviceId: deviceId,
         );
+        if (lastSyncMessage != null && lastSyncMessage!.contains('failed')) {
+          unawaited(ErrorLogService.instance.record('SyncResult', lastSyncMessage!));
+        }
         await _refreshShopSyncMeta();
         shopDataRevision++;
       }
-    } catch (e) {
+    } catch (e, stack) {
       lastSyncMessage = 'Sync failed: $e';
+      unawaited(ErrorLogService.instance.record('SyncException', e, stack));
     } finally {
       isSyncing = false;
       notifyListeners();

@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { getPrisma } from "./lib/prisma.js";
+import { diagnosticsRouter } from "./routes/diagnostics.js";
 import { meRouter } from "./routes/me.js";
 import { pricingRouter } from "./routes/pricing.js";
 import { reportsRouter } from "./routes/reports.js";
@@ -32,6 +33,7 @@ export function createApp() {
   });
 
   app.use(meRouter);
+  app.use(diagnosticsRouter);
   app.use(pricingRouter);
   app.use(syncRouter);
   app.use(reportsRouter);
