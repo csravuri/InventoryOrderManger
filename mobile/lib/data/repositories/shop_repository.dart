@@ -111,9 +111,12 @@ class ShopRepository {
 
   /// Removes all seeded demo shops and their associated local rows so a real
   /// signed-in user never sees demo data.
-  Future<void> clearDemoData() async {
+  Future<void> clearDemoData() => deleteLocalShops(demoShopIds.toList());
+
+  /// Deletes cached local data for the given shop IDs (e.g. after soft-delete).
+  Future<void> deleteLocalShops(List<String> ids) async {
+    if (ids.isEmpty) return;
     final db = await localDb.db;
-    final ids = demoShopIds.toList();
     final placeholders = List.filled(ids.length, '?').join(',');
     const shopTables = [
       'sync_queue',

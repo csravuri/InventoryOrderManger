@@ -98,6 +98,37 @@ class ApiClient {
     );
   }
 
+  Future<Shop> updateShop({
+    required String shopId,
+    required String name,
+    String? phone,
+    String? address,
+  }) async {
+    final res = await _client
+        .patch(
+          _uri('/v1/shops/$shopId'),
+          headers: _headers(),
+          body: jsonEncode({
+            'name': name,
+            'phone': phone,
+            'address': address,
+          }),
+        )
+        .timeout(AppTimeouts.shortApi);
+    final body = await _handle(res);
+    return Shop.fromJson(body['shop'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteShop(String shopId) async {
+    final res = await _client
+        .delete(
+          _uri('/v1/shops/$shopId'),
+          headers: _headers(),
+        )
+        .timeout(AppTimeouts.shortApi);
+    await _handle(res);
+  }
+
   Future<List<ShopMember>> fetchMembers(String shopId) async {
     final res = await _client
         .get(
@@ -115,7 +146,6 @@ class ApiClient {
   Future<ShopMember> addMember({
     required String shopId,
     required String phone,
-    required String role,
     String? displayName,
   }) async {
     final res = await _client
@@ -124,7 +154,6 @@ class ApiClient {
           headers: _headers(),
           body: jsonEncode({
             'phone': phone,
-            'role': role,
             if (displayName != null && displayName.isNotEmpty)
               'displayName': displayName,
           }),
@@ -132,6 +161,19 @@ class ApiClient {
         .timeout(AppTimeouts.shortApi);
     final body = await _handle(res);
     return ShopMember.fromJson(body['member'] as Map<String, dynamic>);
+  }
+
+  Future<void> removeMember({
+    required String shopId,
+    required String memberId,
+  }) async {
+    final res = await _client
+        .delete(
+          _uri('/v1/shops/$shopId/members/$memberId'),
+          headers: _headers(),
+        )
+        .timeout(AppTimeouts.shortApi);
+    await _handle(res);
   }
 
   Future<Map<String, dynamic>> pushEvents({

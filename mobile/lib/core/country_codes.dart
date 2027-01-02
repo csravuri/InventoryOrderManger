@@ -61,6 +61,24 @@ String? normalizePhoneToE164(
   return '${country.dialCode}$digits';
 }
 
+/// Extracts national digits (e.g. `9876543210`) for pre-filling [PhoneInputField].
+String extractNationalPhoneDigits(
+  String? phone, {
+  CountryOption country = defaultCountry,
+}) {
+  if (phone == null || phone.isEmpty) return '';
+  var digits = phone.replaceAll(RegExp(r'\D'), '');
+  final dialDigits = country.dialDigits;
+  if (digits.length == country.nationalLength + dialDigits.length &&
+      digits.startsWith(dialDigits)) {
+    digits = digits.substring(dialDigits.length);
+  }
+  if (digits.length > country.nationalLength) {
+    return digits.substring(digits.length - country.nationalLength);
+  }
+  return digits;
+}
+
 /// Formats a phone number for display (e.g. `+91 98765 43210`).
 String formatPhoneDisplay(
   String phone, {

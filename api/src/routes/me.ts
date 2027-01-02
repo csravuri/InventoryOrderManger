@@ -129,10 +129,72 @@ meRouter.post("/v1/shops", async (req, res) => {
   }
 });
 
+const updateShopSchema = z.object({
+  name: z.string().trim().min(1).max(FIELD_LIMITS.shopNameMax).optional(),
+  phone: z.string().trim().max(FIELD_LIMITS.phoneMax).optional().nullable(),
+  address: z.string().trim().max(FIELD_LIMITS.addressMax).optional().nullable(),
+});
+
+meRouter.patch(
+  "/v1/shops/:shopId",
+  requireShopMember,
+  requireShopOwner,
+  async (req, res, next) => {
+    const parsed = updateShopSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid shop data", details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const data: {
+        name?: string;
+        phone?: string | null;
+        address?: string | null;
+        updatedAt: Date;
+      } = { updatedAt: new Date() };
+      if (parsed.data.name !== undefined) data.name = parsed.data.name;
+      if (parsed.data.phone !== undefined) data.phone = parsed.data.phone ?? null;
+      if (parsed.data.address !== undefined) data.address = parsed.data.address ?? null;
+
+      const updated = await getPrisma().shop.update({
+        where: { id: req.shopId! },
+        data,
+      });
+
+      res.json({
+        shop: {
+          ...toSnakeRow(updated as unknown as Record<string, unknown>),
+          role: "owner",
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+meRouter.delete(
+  "/v1/shops/:shopId",
+  requireShopMember,
+  requireShopOwner,
+  async (req, res, next) => {
+    try {
+      await getPrisma().shop.update({
+        where: { id: req.shopId! },
+        data: { isActive: false, updatedAt: new Date() },
+      });
+      res.json({ deleted: true, shopId: req.shopId! });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 meRouter.get("/v1/shops/:shopId/members", requireShopMember, async (req, res, next) => {
   try {
     const members = await getPrisma().shopMember.findMany({
-      where: { shopId: req.shopId! },
+      where: { shopId: req.shopId!, isActive: true },
       select: {
         id: true,
         userId: true,
@@ -166,7 +228,6 @@ function formatUserLabel(phone?: string): string | undefined {
 
 const addMemberSchema = z.object({
   phone: z.string().trim().min(FIELD_LIMITS.phoneMin).max(FIELD_LIMITS.memberPhoneMax),
-  role: z.enum(["owner", "worker"]).default("worker"),
   displayName: z.string().trim().max(FIELD_LIMITS.displayNameMax).optional(),
 });
 
@@ -207,17 +268,28 @@ meRouter.post(
         return;
       }
 
-      const member = await getPrisma().shopMember.upsert({
+      const prisma = getPrisma();
+      const existing = await prisma.shopMember.findUnique({
+        where: { shopId_userId: { shopId: req.shopId!, userId: targetUser.id } },
+        select: { role: true },
+      });
+      if (existing?.role === "owner") {
+        res.status(400).json({ error: "This user is already the shop owner." });
+        return;
+      }
+
+      // Non-owner staff are always added with the worker role.
+      const member = await prisma.shopMember.upsert({
         where: { shopId_userId: { shopId: req.shopId!, userId: targetUser.id } },
         update: {
-          role: parsed.data.role,
+          role: "worker",
           displayName: parsed.data.displayName ?? formattedPhone,
           isActive: true,
         },
         create: {
           shopId: req.shopId!,
           userId: targetUser.id,
-          role: parsed.data.role,
+          role: "worker",
           displayName: parsed.data.displayName ?? formattedPhone,
           email: targetUser.email ?? null,
           isActive: true,
@@ -234,6 +306,42 @@ meRouter.post(
       });
 
       res.status(201).json({ member: toSnakeRow(member as unknown as Record<string, unknown>) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+meRouter.delete(
+  "/v1/shops/:shopId/members/:memberId",
+  requireShopMember,
+  requireShopOwner,
+  async (req, res, next) => {
+    const memberId = req.params.memberId;
+    if (!z.string().uuid().safeParse(memberId).success) {
+      res.status(400).json({ error: "Invalid member ID" });
+      return;
+    }
+
+    try {
+      const prisma = getPrisma();
+      const existing = await prisma.shopMember.findFirst({
+        where: { id: memberId, shopId: req.shopId! },
+        select: { id: true, role: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: "Staff member not found." });
+        return;
+      }
+      if (existing.role === "owner") {
+        res.status(400).json({ error: "Cannot remove the shop owner." });
+        return;
+      }
+      await prisma.shopMember.update({
+        where: { id: existing.id },
+        data: { isActive: false },
+      });
+      res.json({ removed: true, memberId: existing.id });
     } catch (err) {
       next(err);
     }

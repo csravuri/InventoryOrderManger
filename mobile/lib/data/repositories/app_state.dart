@@ -250,6 +250,72 @@ class AppState extends ChangeNotifier {
     return created;
   }
 
+  Future<Shop> updateShop({
+    required Shop shop,
+    required String name,
+    String? phone,
+    String? address,
+  }) async {
+    final trimmedName = name.trim();
+    final cleanPhone =
+        (phone == null || phone.trim().isEmpty) ? null : phone.trim();
+    final cleanAddress =
+        (address == null || address.trim().isEmpty) ? null : address.trim();
+
+    Shop updated;
+    if (isDemoMode || !AppConfig.isApiConfigured) {
+      updated = Shop(
+        id: shop.id,
+        orgId: shop.orgId,
+        name: trimmedName,
+        code: shop.code,
+        role: shop.role,
+        currencyCode: shop.currencyCode,
+        phone: cleanPhone,
+        address: cleanAddress,
+        isActive: shop.isActive,
+      );
+    } else {
+      updated = await apiClient.updateShop(
+        shopId: shop.id,
+        name: trimmedName,
+        phone: cleanPhone,
+        address: cleanAddress,
+      );
+    }
+    await repository.saveShops([updated]);
+    shops = await repository.getShops(includeDemo: isDemoMode);
+    if (activeShop?.id == updated.id) {
+      activeShop = updated;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteShop(String shopId) async {
+    if (!isDemoMode && AppConfig.isApiConfigured) {
+      await apiClient.deleteShop(shopId);
+    }
+    await repository.deleteLocalShops([shopId]);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppPrefsKeys.lastSyncFor(shopId));
+    shops = await repository.getShops(includeDemo: isDemoMode);
+    if (activeShop?.id == shopId) {
+      if (shops.isNotEmpty) {
+        activeShop = shops.first;
+        await prefs.setString(AppPrefsKeys.activeShopId, activeShop!.id);
+        await _refreshShopSyncMeta();
+      } else {
+        activeShop = null;
+        await prefs.remove(AppPrefsKeys.activeShopId);
+        pendingSyncCount = 0;
+        lastSyncTime = null;
+      }
+      shopDataRevision++;
+    }
+    notifyListeners();
+  }
+
   Future<void> markDataChanged() async {
     await _refreshShopSyncMeta();
     shopDataRevision++;
