@@ -14,7 +14,7 @@ class ErrorLogService {
   static const _prefsKey = 'local_error_logs_v1';
   static const _maxEntries = 80;
   static const _maxEntryLength = 1500;
-  static const appVersion = '2.0.2+8';
+  static const appVersion = '2.0.2+9';
 
   List<String> _entries = [];
   bool _loaded = false;
